@@ -1042,7 +1042,7 @@
             const adaValid = r.jumlah_valid > 0;
             setTxt('rk-akum', adaValid ? formatAngka(r.akumulasi) : DASH);
             setTxt('rk-rata', adaValid ? formatAngka(r.rata_rata) : DASH);
-            setTxt('rk-rata-unit', adaValid ? 'mm · ' + r.jumlah_valid + ' pos valid' : 'mm');
+            setTxt('rk-rata-unit', adaValid ? 'mm · ' + r.jumlah_valid + ' Kejadian Hujan' : 'mm');
             setTxt('rk-max', r.terbesar ? formatAngka(r.terbesar.nilai) : DASH);
             setTxt('rk-max-pos', posTxt(r.terbesar));
             setTxt('rk-min', r.terkecil ? formatAngka(r.terkecil.nilai) : DASH);
