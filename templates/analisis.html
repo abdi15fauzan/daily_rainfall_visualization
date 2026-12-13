@@ -196,9 +196,10 @@
     </div>
     <nav class="nav-menu">
         <a class="nav-item" href="/">Home</a>
-        <a class="nav-item" href="/">Peta Interaktif</a>
+        <a class="nav-item" href="/peta-interaktif">Peta Interaktif</a>
         <a class="nav-item" href="/visualisasi">Visualisasi</a>
         <a class="nav-item active" href="/analisis">Analisis</a>
+        <a class="nav-item" href="/data-iklim">Data Iklim</a>
     </nav>
     <div class="right-info">
         <div class="clock-box">
@@ -217,6 +218,7 @@
     <div class="mode-tabs">
         <button class="mode-tab active" id="tab-tahunan" onclick="switchMode('tahunan')">📅 Periode Tahunan</button>
         <button class="mode-tab"        id="tab-bulanan" onclick="switchMode('bulanan')">📆 Periode Bulanan</button>
+        <button class="mode-tab"        id="tab-gabkab"  onclick="switchMode('gabkab')">🍔 Gabungan Kabupaten</button>
     </div>
 
     <!-- FILTER PANEL (shared container, content swapped by mode) -->
@@ -241,6 +243,7 @@
 
 <div class="footer">&copy; 2025 Stasiun Meteorologi Aji Pangeran Tumenggung Pranoto - Samarinda</div>
 {% include 'partials/rentang_data.html' %}
+{% include 'partials/gab_kab.html' %}
 
 <script>
 // ══════════════════════════════════════════════════════════════════
@@ -286,6 +289,7 @@ function switchMode(mode){
     currentMode=mode;
     document.getElementById('tab-tahunan').classList.toggle('active',mode==='tahunan');
     document.getElementById('tab-bulanan').classList.toggle('active',mode==='bulanan');
+    document.getElementById('tab-gabkab').classList.toggle('active',mode==='gabkab');
 
     const filterPanel  = document.getElementById('filter-panel');
     const mainOutput   = document.getElementById('main-output');
@@ -296,8 +300,9 @@ function switchMode(mode){
     filterPanel.style.display  = 'block';
     mainOutput.style.display   = 'block';
     resetOutput();
-    if(mode==='tahunan') buildFilterTahunan();
-    else                 buildFilterBulanan();
+    if(mode==='tahunan')      buildFilterTahunan();
+    else if(mode==='bulanan') buildFilterBulanan();
+    else                      buildFilterGabKab();
 }
 
 function resetOutput(){
@@ -309,6 +314,7 @@ function resetOutput(){
     const ex=document.getElementById('annual-summary-section');
     if(ex) ex.remove();
     if(chartInstance){chartInstance.destroy();chartInstance=null;}
+    if(typeof gkBersihkan==='function') gkBersihkan();
     bersihkanGrafikSemua();
 }
 
@@ -573,7 +579,7 @@ const LEGEND_MATRIKS = `<div class="matrix-legend">
         <span><b>Satuan:</b> Milimeter</span>
         <span><span class="lg-x">X</span> (9999) : Data tidak valid</span>
         <span><b>8888</b> : Tidak terukur (CH &lt; 0,5)</span>
-        <span><b>-</b> : Belum terisi</span></div>`;
+        <span><b>-</b> : Belum terisi/data tidak ada</span></div>`;
 
 function renderTahunan(years,posName){
     segarHariIni();

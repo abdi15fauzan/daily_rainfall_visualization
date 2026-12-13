@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.png') }}">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Data Iklim — Dashboard Iklim Kaltim</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+    <style>
+        /* =====================================================================
+           GLOBAL (disamakan dengan halaman Analisis / Peta Interaktif)
+           ===================================================================== */
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; font-family: 'Segoe UI', sans-serif; background-color: #f4f7f6;
+            min-height: 100vh; display: flex; flex-direction: column;
+        }
+
+        /* NAVBAR */
+        .navbar {
+            background: #fff; padding: 0 20px; border-bottom: 3px solid #3498db;
+            display: flex; justify-content: space-between; align-items: center; height: 70px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1); z-index: 1000; position: relative;
+            flex-shrink: 0;
+        }
+        .brand-box { display: flex; align-items: center; gap: 15px; }
+        .logo-img { height: 42px; width: auto; transition: transform 0.2s; }
+        .logo-img:hover { transform: scale(1.05); }
+        .titles h1 { font-size: 17px; margin: 0; color: #2c3e50; font-weight: 700; }
+        .titles p { font-size: 12px; margin: 0; color: #7f8c8d; }
+        .title-link { text-decoration: none; color: inherit; transition: color 0.2s; }
+        .title-link:hover { color: #3498db; }
+
+        .nav-menu { display: flex; gap: 5px; height: 100%; margin-right: 20px; z-index: 4000; }
+        .nav-item {
+            display: flex; align-items: center; padding: 0 15px;
+            text-decoration: none; color: #555; font-weight: 600; font-size: 14px;
+            cursor: pointer; border-bottom: 3px solid transparent; transition: all 0.3s;
+        }
+        .nav-item:hover { background: #f8f9fa; color: #3498db; }
+        .nav-item.active { border-bottom: 3px solid #3498db; color: #3498db; background: #f0f8ff; }
+
+        .right-info { display: flex; align-items: center; gap: 15px; }
+        .clock-box {
+            font-family: 'Courier New', monospace; background: #fff0f0; padding: 5px 12px;
+            border-radius: 5px; border: 1px solid #ffcccc;
+            display: flex; flex-direction: column; gap: 2px;
+        }
+        .clock-row { display: flex; align-items: center; gap: 6px; }
+        .clock-label { font-size: 10px; font-weight: 700; color: #aaa; width: 32px; text-align: left; }
+        .clock-time  { font-size: 15px; font-weight: 800; color: #3980dd; }
+        .date-display { font-size: 12px; color: #555; background: #f0f2f5; padding: 6px 12px; border-radius: 6px; font-weight: 600; border: 1px solid #e1e4e8; white-space: nowrap; }
+        .btn-logout {
+            font-size: 12px; font-weight: 700; color: #e74c3c; background: #fff0f0;
+            border: 1px solid #f5b7b1; padding: 7px 14px; border-radius: 6px;
+            text-decoration: none; white-space: nowrap; transition: background 0.2s;
+        }
+        .btn-logout:hover { background: #fde0dd; }
+
+        /* Hamburger & jam mini (hanya tampil di mobile) */
+        .hamburger { display: none; }
+        .mobile-clock { display: none; flex-direction: column; align-items: flex-end; line-height: 1.1; font-family: 'Courier New', monospace; }
+        .mobile-clock .mc-wita { font-size: 12px; font-weight: 800; color: #3980dd; }
+        .mobile-clock .mc-utc  { font-size: 10px; font-weight: 600; color: #7fb3f5; }
+        .mobile-clock .mc-date { font-size: 10px; font-weight: 600; color: #888; margin-top: 1px; }
+
+        /* FOOTER */
+        .footer {
+            height: 45px; background-color: #333; border-top: 5px solid #27ae60; color: white;
+            display: flex; align-items: center; justify-content: center; text-align: center;
+            font-size: 13px; font-weight: 500; flex-shrink: 0; padding: 0 10px;
+        }
+
+        /* =====================================================================
+           HALAMAN DATA IKLIM  (ukuran font/ikon disamakan dengan halaman Analisis)
+           ===================================================================== */
+        .page-wrap { flex: 1; padding: 24px 20px 30px; width: 100%; max-width: 1500px; margin: 0 auto; }
+
+        /* Tab submenu */
+        .tab-bar-wrap { display: flex; justify-content: center; margin-bottom: 16px; }
+        .tab-bar {
+            display: inline-flex; gap: 0; background: #fff; padding: 8px;
+            border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+        }
+        .tab-btn {
+            border: none; background: transparent; color: #666; cursor: pointer;
+            font: 600 13px 'Segoe UI', sans-serif; padding: 8px 24px; border-radius: 7px;
+            display: flex; align-items: center; gap: 6px; transition: all .2s;
+        }
+        .tab-btn:hover { background: #f0f8ff; color: #3498db; }
+        .tab-btn.active { background: #3498db; color: #fff; box-shadow: 0 2px 6px rgba(52,152,219,.4); }
+        .tab-btn:focus-visible, .btn-tampil:focus-visible, .filter-field select:focus-visible {
+            outline: 3px solid #f1c40f; outline-offset: 2px;
+        }
+
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+
+        /* Kartu filter */
+        .filter-card {
+            background: #fff; border-radius: 10px; padding: 20px 24px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px;
+        }
+        .filter-title { margin: 0 0 16px; font-size: 15px; color: #2c3e50; font-weight: 700; }
+        .filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
+        .filter-field { display: flex; flex-direction: column; gap: 5px; }
+        .filter-field label { font-size: 12px; font-weight: 600; color: #555; }
+        .filter-field select {
+            min-width: 175px; padding: 8px 12px; font: 400 13px 'Segoe UI', sans-serif;
+            border: 1px solid #ddd; border-radius: 6px; background: #fff; color: #333;
+        }
+        .filter-field select:focus { outline: none; border-color: #3498db; }
+        .filter-field select:disabled { background: #f4f5f6; color: #999; cursor: not-allowed; }
+        .filter-field.lebar select { min-width: 240px; }
+        .btn-tampil {
+            background: #2c3e50; color: #fff; border: none; cursor: pointer;
+            font: 600 13px 'Segoe UI', sans-serif; padding: 9px 22px; border-radius: 6px;
+            transition: background 0.2s;
+        }
+        .btn-tampil:hover { background: #3498db; }
+        .filter-hint { margin: 12px 0 0; font-size: 12px; color: #7f8c8d; }
+        .filter-msg { margin: 8px 0 0; font-size: 12px; font-weight: 600; color: #c0392b; min-height: 16px; }
+        .filter-msg.info { color: #d68910; }
+
+        /* Area hasil */
+        .result-area { margin-top: 4px; }
+        .empty-state { text-align: center; color: #999; font-size: 15px; padding: 60px 20px; }
+        .empty-state b { color: #888; }
+        .info-strip.sumber { background: #f4f7fb; border-color: #dbe4ef; color: #4a5a6a; }
+        .info-strip.sumber summary { cursor: pointer; font-weight: 600; }
+        .info-strip.sumber ul { margin: 8px 0 2px; padding-left: 18px; line-height: 1.6; }
+        .info-strip { background: #fff8e1; border: 1px solid #f5e1a4; color: #8a6d0b; border-radius: 8px; padding: 8px 14px; font-size: 12px; margin-bottom: 14px; }
+
+        .result-card {
+            background: #fff; border-radius: 10px; padding: 20px 24px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .result-card h3 { margin: 0 0 10px; font-size: 14px; color: #2c3e50; }
+        .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+        .chip { background: #eef6fd; color: #2471a3; border: 1px solid #cfe5f7; border-radius: 16px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
+        .placeholder-box {
+            border: 2px dashed #d5dbe0; border-radius: 10px; padding: 40px 16px;
+            text-align: center; color: #8a949a; font-size: 13px;
+        }
+        .table-scroll, .tbl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .data-table { border-collapse: collapse; width: 100%; font-size: 12px; }
+        .data-table th { background: #34495e; color: #ecf0f1; padding: 7px 10px; text-align: center; white-space: nowrap; }
+        .data-table td { padding: 6px 10px; border-bottom: 1px solid #eceff1; text-align: center; color: #333; }
+        .data-table td:first-child, .data-table th:first-child { text-align: left; }
+
+        /* Bilah unduhan (gaya Analisis) */
+        .download-bar { display: none; gap: 10px; margin-bottom: 16px; justify-content: flex-end; flex-wrap: wrap; }
+        .btn-dl { padding: 7px 18px; border-radius: 6px; font: 600 13px 'Segoe UI', sans-serif; cursor: pointer; border: none; }
+        .btn-dl-xlsx { background: #27ae60; color: #fff; } .btn-dl-xlsx:hover { background: #219150; }
+        .btn-dl-png  { background: #8e44ad; color: #fff; } .btn-dl-png:hover  { background: #7d3c98; }
+        .btn-mini { padding: 4px 10px; font-size: 11.5px; }
+
+        /* Blok per tahun: tabel + grafik */
+        .tahun-blok { margin-bottom: 34px; }
+        .tbl-card { background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); padding: 14px 20px 18px; }
+        .tbl-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+        .tbl-tahun { font-size: 13px; font-weight: 700; color: #2c3e50; }
+        .tbl-scroll { text-align: center; }
+        .tbl-capture { display: inline-block; text-align: left; background: #fff; padding: 10px 12px 8px; }
+        .tbl-judul { font-size: 13px; font-weight: 600; color: #222; text-align: center; margin-bottom: 8px; }
+        .tbl-catatan { font-size: 12px; color: #333; margin-top: 8px; }
+
+        table.tb-iklim { border-collapse: collapse; width: auto; min-width: 820px; font-size: 12px; margin: 0 auto; }
+        table.tb-iklim th, table.tb-iklim td { border: 1px solid #555; padding: 4px 10px; text-align: center; white-space: nowrap; }
+        table.tb-iklim thead th { background: #f2f2f2; color: #000; font-weight: 600; }
+        table.tb-iklim thead th.bulan-h { min-width: 90px; }
+        table.tb-iklim td.no { font-weight: 600; background: #fff; }
+        table.tb-iklim td.lbl { text-align: left; font-weight: 600; }
+        table.tb-iklim tbody tr:nth-child(even) td { background: #fafafa; }
+        table.tb-iklim tr.rata td { background: #ededed; font-weight: 700; }
+
+        table.tb-horiz { min-width: 0; width: auto; }
+        table.tb-horiz thead th.judul-h { text-align: left; min-width: 170px; }
+        table.tb-horiz td { min-width: 62px; }
+        table.tb-horiz td.lbl { white-space: normal; text-align: left; }
+        table.tb-horiz td.tx { white-space: normal; line-height: 1.25; min-width: 74px; }
+        .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+        .chart-card { background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); padding: 14px 18px 16px; min-width: 0; }
+        .chart-wide { grid-column: 1 / -1; }
+        .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 13px; font-weight: 700; color: #2c3e50; }
+        .chart-box { position: relative; height: 280px; }
+
+        .mawar-wrap { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+        .mawar-canvas { width: 100%; max-width: 460px; height: auto; aspect-ratio: 1 / 1; margin: 0 auto; display: block; }
+        table.tb-mini { border-collapse: collapse; width: 100%; font-size: 12px; }
+        table.tb-mini th { background: #aaa; color: #000; padding: 5px 10px; border: 1px solid #bbb; text-align: center; white-space: nowrap; }
+        table.tb-mini td { padding: 5px 10px; border: 1px solid #ddd; text-align: center; }
+        table.tb-mini td.lbl { text-align: left; font-weight: 600; white-space: nowrap; }
+        table.tb-mini td.rg { white-space: nowrap; color: #666; }
+        table.tb-mini td.bl { text-align: left; }
+        .bln-chip { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; color: #fff; font-size: 10.5px; font-weight: 700; text-align: center; margin-right: 3px; }
+        .mawar-cat { font-size: 11.5px; color: #7f8c8d; margin-top: 8px; }
+
+        /* Windrose */
+        .wr-grid { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 22px; align-items: start; }
+        .wr-canvas {
+            aspect-ratio: 1 / 1; width: 100%; border: 2px dashed #d5dbe0; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center; text-align: center;
+            color: #8a949a; font-size: 14px; padding: 20px;
+        }
+
+        /* =====================================================================
+           MOBILE
+           ===================================================================== */
+        @media screen and (max-width: 768px) {
+            .navbar { padding: 0 10px; height: 60px; gap: 8px; flex-wrap: nowrap; position: relative; }
+            .logo-img { height: 32px; }
+            .brand-box { flex: 1; min-width: 0; gap: 8px; }
+            .titles { min-width: 0; }
+            .titles h1 { font-size: 13px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .titles p, .right-info { display: none; }
+            .mobile-clock { display: flex; order: 2; flex-shrink: 0; }
+
+            .hamburger {
+                display: flex; flex-direction: column; gap: 5px; background: none; border: none;
+                padding: 8px; border-radius: 5px; z-index: 10000; margin-left: 0; order: 3; flex-shrink: 0; cursor: pointer;
+            }
+            .hamburger span { width: 25px; height: 3px; background: rgb(14,14,14); }
+
+            .nav-menu {
+                display: none; flex-direction: column; width: 100%; position: absolute;
+                top: 100%; left: 0; background-color: #304152; z-index: 20000;
+                padding: 0; margin: 0; gap: 0; box-shadow: 0 5px 10px rgba(0,0,0,0.3);
+            }
+            .nav-menu.active { display: flex !important; }
+            .nav-item {
+                width: 100%; border-radius: 0; padding: 15px 20px; display: block;
+                border-bottom: 1px solid rgba(255,255,255,0.1); text-align: left; color: #27ae60;
+            }
+            .nav-item.active { background: rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.1); }
+            .nav-item-logout { color: #ff8a80; }
+
+            .page-wrap { padding: 14px 10px 24px; }
+            .tab-bar-wrap { margin-bottom: 14px; }
+            .tab-bar { width: 100%; padding: 6px; gap: 4px; }
+            .tab-btn { flex: 1; justify-content: center; padding: 9px 4px; font-size: 12px; gap: 4px; }
+
+            .filter-card { padding: 14px 14px 16px; }
+            .filter-title { font-size: 14px; }
+            .filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+            .filter-field.lebar { grid-column: 1 / -1; }
+            .filter-field select, .filter-field.lebar select { min-width: 0; width: 100%; }
+            .btn-tampil { grid-column: 1 / -1; width: 100%; }
+
+            .empty-state { font-size: 14px; padding: 44px 10px; }
+            .result-card { padding: 16px 12px; }
+            .wr-grid { grid-template-columns: 1fr; }
+            .tbl-card { padding: 10px 8px 12px; }
+            .tbl-capture { padding: 6px 4px; }
+            table.tb-iklim { font-size: 11px; min-width: 0; }
+            table.tb-iklim th, table.tb-iklim td { padding: 3px 6px; }
+            .chart-grid { grid-template-columns: 1fr; gap: 12px; }
+            .chart-card { padding: 10px 10px 12px; }
+            .chart-box { height: 240px; }
+            .mawar-wrap { gap: 10px; }
+            .download-bar { justify-content: stretch; }
+            .download-bar .btn-dl { flex: 1; }
+            .footer { font-size: 11px; height: auto; min-height: 45px; padding: 8px 10px; }
+        }
+        @media screen and (max-width: 380px) {
+            .tab-btn .tab-ico { display: none; }
+        }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    </style>
+
+    <!-- =====================================================================
+         KONFIGURASI + HELPER BERSAMA (dipakai Tahunan, Bulanan, dan partial Windrose)
+         ===================================================================== -->
+    <script>
+        const IKLIM_CFG = {
+            tahunMin: 2000,              // tahun paling awal yang tampil di dropdown (sesuaikan dgn data)
+            maxRentangTahun: 10,         // batas maksimal rentang tahun (awal s.d. akhir)
+            apiAktif: false,             // tidak dipakai lagi (Tahunan, Bulanan, Windrose sudah memakai API)
+
+            // Submenu Periode Tahunan: hanya 2 jenis tabel
+            tabelTahunan: [
+                { kode: 'suhu_kelembaban',          nama: 'Tabel Suhu Kelembaban' },
+                { kode: 'tekanan_angin_penyinaran', nama: 'Tabel Tekanan-WS/WD-Penyinaran' }
+            ],
+
+            // Submenu Periode Bulanan: 5 parameter + jenis nilainya.
+            // 'kolom' = nama kolom di tabel Neon. Parameter ANGIN sudah sesuai screenshot;
+            // parameter lain masih contoh -> SESUAIKAN dengan nama kolom di tabel Anda.
+            parameter: {
+                tekanan_udara: { nama: 'Tekanan Udara', nilai: [
+                    { kolom: 'max', nama: 'Tekanan Maksimum (mb)' },
+                    { kolom: 'min', nama: 'Tekanan Minimum (mb)' },
+                    { kolom: 'avg', nama: 'Tekanan Rata-rata (mb)' }
+                ]},
+                angin: { nama: 'Arah & Kecepatan Angin', nilai: [
+                    { kolom: 'arah',     nama: 'Arah Angin Terbanyak' },
+                    { kolom: 'ws_avg',   nama: 'Kecepatan Rata-rata (knot)' },
+                    { kolom: 'ws_max',   nama: 'Kecepatan Maksimum (knot)' },
+                    { kolom: 'arah_max', nama: 'Arah Angin Max (pada bulan tsb)' }
+                ]},
+                penyinaran_matahari: { nama: 'Penyinaran Matahari', nilai: [
+                    { kolom: '8jam',  nama: 'Lama Penyinaran 8 Jam (Jam)' },
+                    { kolom: '12jam', nama: 'Lama Penyinaran 12 Jam (Jam)' }
+                ]},
+                suhu: { nama: 'Suhu Udara', nilai: [
+                    { kolom: 'avg', nama: 'Suhu Rata-rata' },
+                    { kolom: 'max', nama: 'Suhu Maksimum' },
+                    { kolom: 'min', nama: 'Suhu Minimum' }
+                ]},
+                kelembaban: { nama: 'Kelembaban Udara', nilai: [
+                    { kolom: 'avg', nama: 'Kelembaban Rata-rata' },
+                    { kolom: 'max', nama: 'Kelembaban Max absolut' },
+                    { kolom: 'min', nama: 'Kelembaban Min absolut' }
+                ]}
+            }
+        };
+
+        const NAMA_BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+
+        const IklimUI = {
+            /** Isi <select> tahun (menurun), pilih tahun berjalan. */
+            isiTahun(selAwal, selAkhir) {
+                const thnIni = new Date().getFullYear();
+                let html = '';
+                for (let y = thnIni; y >= IKLIM_CFG.tahunMin; y--) html += `<option value="${y}">${y}</option>`;
+                selAwal.innerHTML = html; selAkhir.innerHTML = html;
+                selAwal.value = thnIni; selAkhir.value = thnIni;
+            },
+            /** Isi <select> bulan; kosong = 12 bulan penuh. */
+            isiBulan(sel) {
+                let html = '<option value="">-- Semua (Jan–Des) --</option>';
+                NAMA_BULAN.forEach((n, i) => html += `<option value="${i + 1}">${n}</option>`);
+                sel.innerHTML = html;
+            },
+            /** Jaga rentang tahun <= maksimal. Otomatis geser pasangannya + beri info. */
+            ikatRentangTahun(selAwal, selAkhir, msgEl, maks) {
+                const max = maks || IKLIM_CFG.maxRentangTahun;
+                const info = t => { msgEl.className = 'filter-msg info'; msgEl.textContent = t; };
+                const bersih = () => { msgEl.className = 'filter-msg'; msgEl.textContent = ''; };
+                selAwal.addEventListener('change', () => {
+                    const a = +selAwal.value, b = +selAkhir.value;
+                    if (b < a) { selAkhir.value = a; bersih(); }
+                    else if (b - a + 1 > max) { selAkhir.value = a + max - 1; info(`Rentang maksimal ${max} tahun — Tahun Akhir disesuaikan ke ${a + max - 1}.`); }
+                    else bersih();
+                });
+                selAkhir.addEventListener('change', () => {
+                    const a = +selAwal.value, b = +selAkhir.value;
+                    if (b < a) { selAwal.value = b; bersih(); }
+                    else if (b - a + 1 > max) { selAwal.value = b - max + 1; info(`Rentang maksimal ${max} tahun — Tahun Awal disesuaikan ke ${b - max + 1}.`); }
+                    else bersih();
+                });
+            },
+            /** Bulan kosong => 12 bulan penuh. Hanya satu terisi => sisi lain melengkapi. */
+            normalBulan(awalVal, akhirVal) {
+                let a = awalVal ? +awalVal : null, b = akhirVal ? +akhirVal : null;
+                if (a === null && b === null) return { awal: 1, akhir: 12, penuh: true };
+                if (a === null) a = 1;
+                if (b === null) b = 12;
+                if (b < a) return { error: 'Bulan Akhir tidak boleh lebih kecil dari Bulan Awal.' };
+                return { awal: a, akhir: b, penuh: (a === 1 && b === 12) };
+            },
+            labelBulan(r) { return r.penuh ? 'Januari – Desember (12 bulan)' : `${NAMA_BULAN[r.awal - 1]} – ${NAMA_BULAN[r.akhir - 1]}`; },
+            labelTahun(a, b) { return a === b ? `${a}` : `${a} – ${b}`; },
+            pesan(el, teks) { el.className = 'filter-msg'; el.textContent = teks || ''; },
+
+            /** Kerangka hasil sementara (isi konten menyusul). Ganti dengan render tabel sungguhan. */
+            tampilkanKerangka(areaEl, judul, chips, catatan) {
+                areaEl.innerHTML = `
+                    <div class="result-card">
+                        <h3>${judul}</h3>
+                        <div class="chip-row">${chips.map(c => `<span class="chip">${c}</span>`).join('')}</div>
+                        <div class="placeholder-box">${catatan || 'Konten tabel akan ditampilkan di sini.'}</div>
+                    </div>`;
+            }
+        };
+    </script>
+</head>
+<body>
+
+    <!-- ============================== NAVBAR ============================== -->
+    <div class="navbar">
+        <div class="brand-box">
+            <a href="https://www.bmkg.go.id/" target="_blank" rel="noopener">
+                <img src="/static/logo.png" class="logo-img" alt="BMKG">
+            </a>
+            <div class="titles">
+                <h1>Dashboard Curah Hujan Harian Kalimantan Timur</h1>
+                <p>
+                    <a href="https://stamet-samarinda.bmkg.go.id" target="_blank" rel="noopener" class="title-link">
+                        Stasiun Meteorologi Kelas II Aji Pangeran Tumenggung Pranoto
+                    </a>
+                </p>
+            </div>
+        </div>
+
+        <button class="hamburger" onclick="toggleMenu()" aria-label="Buka menu">
+            <span></span><span></span><span></span>
+        </button>
+
+        <div class="mobile-clock">
+            <span class="mc-wita" id="mob-clock-wita">00:00:00 WITA</span>
+            <span class="mc-utc"  id="mob-clock-utc">00:00:00 UTC</span>
+            <span class="mc-date" id="mob-clock-date">-</span>
+        </div>
+
+        <div class="nav-menu" id="navMenu">
+            <a class="nav-item" href="/">Home</a>
+            <a class="nav-item" href="/peta-interaktif">Peta Interaktif</a>
+            <a class="nav-item" href="/visualisasi">Visualisasi</a>
+            <a class="nav-item" href="/analisis">Analisis</a>
+            <a class="nav-item active" href="/data-iklim">Data Iklim</a>
+            <a class="nav-item nav-item-logout" href="/logout" style="display:none" id="navLogoutMobile">Logout</a>
+        </div>
+
+        <div class="right-info">
+            <div class="clock-box">
+                <div class="clock-row"><span class="clock-label">WITA</span><span class="clock-time" id="clock-wita">00:00:00</span></div>
+                <div class="clock-row"><span class="clock-label">UTC</span><span class="clock-time" id="clock-utc">00:00:00</span></div>
+            </div>
+            <div class="date-display" id="header-date">Memuat...</div>
+            <a class="btn-logout" href="/logout">🔓 Logout</a>
+        </div>
+    </div>
+
+    <!-- ============================== KONTEN ============================== -->
+    <main class="page-wrap">
+
+        <!-- Tab submenu -->
+        <div class="tab-bar-wrap">
+            <div class="tab-bar" role="tablist">
+                <button class="tab-btn active" role="tab" aria-selected="true"  data-tab="tahunan"><span class="tab-ico">📅</span> Periode Tahunan</button>
+                <button class="tab-btn"        role="tab" aria-selected="false" data-tab="bulanan"><span class="tab-ico">🗓️</span> Periode Bulanan</button>
+                <button class="tab-btn"        role="tab" aria-selected="false" data-tab="windrose"><span class="tab-ico">🧭</span> Windrose</button>
+            </div>
+        </div>
+
+        <!-- ===================== SUBMENU: PERIODE TAHUNAN ===================== -->
+        <section class="tab-panel active" id="panel-tahunan">
+            <div class="filter-card">
+                <h2 class="filter-title">📊 Filter Tabel Iklim — Periode Tahunan</h2>
+                <div class="filter-row">
+                    <div class="filter-field lebar">
+                        <label for="th-jenis">Jenis Tabel</label>
+                        <select id="th-jenis"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="th-awal">Tahun Awal</label>
+                        <select id="th-awal"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="th-akhir">Tahun Akhir</label>
+                        <select id="th-akhir"></select>
+                    </div>
+                    <button class="btn-tampil" id="th-btn" type="button">Tampilkan</button>
+                </div>
+                <p class="filter-hint">Rentang tahun maksimal 10 tahun. Data stasiun: Samarinda.</p>
+                <p class="filter-msg" id="th-msg" role="status"></p>
+            </div>
+            <div class="download-bar" id="th-dl"></div>
+            <div class="result-area" id="th-hasil">
+                <div class="empty-state">📋 Pilih filter di atas lalu klik <b>Tampilkan</b>.</div>
+            </div>
+        </section>
+
+        <!-- ===================== SUBMENU: PERIODE BULANAN ===================== -->
+        <section class="tab-panel" id="panel-bulanan">
+            <div class="filter-card">
+                <h2 class="filter-title">📊 Filter Data Iklim — Periode Bulanan</h2>
+                <div class="filter-row">
+                    <div class="filter-field">
+                        <label for="bl-param">Jenis Data</label>
+                        <select id="bl-param"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="bl-nilai">Jenis Nilai</label>
+                        <select id="bl-nilai" disabled></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="bl-thawal">Tahun Awal</label>
+                        <select id="bl-thawal"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="bl-thakhir">Tahun Akhir</label>
+                        <select id="bl-thakhir"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="bl-blawal">Bulan Awal</label>
+                        <select id="bl-blawal"></select>
+                    </div>
+                    <div class="filter-field">
+                        <label for="bl-blakhir">Bulan Akhir</label>
+                        <select id="bl-blakhir"></select>
+                    </div>
+                    <button class="btn-tampil" id="bl-btn" type="button">Tampilkan</button>
+                </div>
+                <p class="filter-hint">Rentang tahun maksimal 10 tahun. Bulan dikosongkan = tampil 12 bulan penuh.</p>
+                <p class="filter-msg" id="bl-msg" role="status"></p>
+            </div>
+            <div class="download-bar" id="bl-dl"></div>
+            <div class="result-area" id="bl-hasil">
+                <div class="empty-state">📋 Pilih filter di atas lalu klik <b>Tampilkan</b>.</div>
+            </div>
+        </section>
+
+        <!-- ===================== SUBMENU: WINDROSE (file HTML sendiri) ===================== -->
+        {% include 'partials/iklim_windrose.html' %}
+
+    </main>
+
+    <div class="footer">&copy; 2026 Stasiun Meteorologi Aji Pangeran Tumenggung Pranoto - Samarinda</div>
+
+    <script>
+        // ====================== JAM & TANGGAL ======================
+        function updateClocks() {
+            const now = new Date();
+            const p = n => String(n).padStart(2, '0');
+            const utcStr = `${p(now.getUTCHours())}:${p(now.getUTCMinutes())}:${p(now.getUTCSeconds())}`;
+            const timeWITA = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Makassar', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const dateStr = now.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+            document.getElementById('clock-utc').innerText = utcStr;
+            document.getElementById('clock-wita').innerText = timeWITA;
+            document.getElementById('mob-clock-wita').innerText = timeWITA + ' WITA';
+            document.getElementById('mob-clock-utc').innerText = utcStr + ' UTC';
+            document.getElementById('mob-clock-date').innerText = dateStr;
+            document.getElementById('header-date').innerText = dateStr;
+        }
+        setInterval(updateClocks, 1000); updateClocks();
+
+        // ====================== MENU MOBILE ======================
+        function toggleMenu() {
+            const menu = document.getElementById('navMenu');
+            const buka = !menu.classList.contains('active');
+            menu.classList.toggle('active', buka);
+            document.getElementById('navLogoutMobile').style.display = buka ? 'block' : 'none';
+        }
+
+        // ====================== TAB SUBMENU ======================
+        const TAB_IDS = ['tahunan', 'bulanan', 'windrose'];
+        function bukaTab(id) {
+            if (!TAB_IDS.includes(id)) id = 'tahunan';
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                const aktif = b.dataset.tab === id;
+                b.classList.toggle('active', aktif);
+                b.setAttribute('aria-selected', aktif);
+            });
+            TAB_IDS.forEach(t => document.getElementById('panel-' + t).classList.toggle('active', t === id));
+            history.replaceState(null, '', '#' + id);
+            window.dispatchEvent(new Event('resize'));          // agar diagram yang tadinya tersembunyi digambar ulang
+        }
+        document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => bukaTab(b.dataset.tab)));
+        bukaTab(location.hash.replace('#', '') || 'tahunan');
+
+        // ====================== PERIODE TAHUNAN ======================
+        (function () {
+            const jenis = document.getElementById('th-jenis');
+            const awal = document.getElementById('th-awal');
+            const akhir = document.getElementById('th-akhir');
+            const msg = document.getElementById('th-msg');
+            const hasil = document.getElementById('th-hasil');
+            const dl = document.getElementById('th-dl');
+
+            const BLN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+            const WARNA_BLN = ['#e6194b','#f58231','#b8962e','#7cb518','#2e9e4f','#17a589','#00a3b8','#4363d8','#7d5fff','#911eb4','#d6459f','#6c7a89'];
+            const ARAH = [
+                { nama: 'Utara',      deg: 360, rentang: '337,5° ≤ arah < 22,5°' },
+                { nama: 'Timur Laut', deg: 45,  rentang: '22,5° ≤ arah < 67,5°' },
+                { nama: 'Timur',      deg: 90,  rentang: '67,5° ≤ arah < 112,5°' },
+                { nama: 'Tenggara',   deg: 135, rentang: '112,5° ≤ arah < 157,5°' },
+                { nama: 'Selatan',    deg: 180, rentang: '157,5° ≤ arah < 202,5°' },
+                { nama: 'Barat Daya', deg: 225, rentang: '202,5° ≤ arah < 247,5°' },
+                { nama: 'Barat',      deg: 270, rentang: '247,5° ≤ arah < 292,5°' },
+                { nama: 'Barat Laut', deg: 315, rentang: '292,5° ≤ arah < 337,5°' }
+            ];
+
+            // Definisi dua jenis tabel (dipakai untuk HTML & XLSX)
+            const DEF = {
+                tekanan_angin_penyinaran: {
+                    nama: 'Tabel Tekanan-WS-WD-Penyinaran',
+                    judul: t => `Tekanan Udara, Arah Kecepatan Angin, dan Penyinaran Matahari - Tahun ${t}`,
+                    grup: [{ t: 'Tekanan Udara (mb)', s: 3 }, { t: 'Kecepatan Angin (knot)', s: 2 }, { t: 'Arah Angin', s: 2 }, { t: 'Penyinaran Matahari (8 Jam)', s: 1 }],
+                    sub: ['Maks', 'Min', 'Rata-rata', 'Maks', 'Rata-rata', 'Arah Dominan (°)', 'Posisi', 'Rata-rata (%)'],
+                    nomor: [{ t: '(1)', s: 1 }, { t: '(2)', s: 3 }, { t: '(3)', s: 2 }, { t: '(4)', s: 2 }, { t: '(5)', s: 1 }],
+                    kunci: ['p_max', 'p_min', 'p_avg', 'ws_max', 'ws_avg', 'wd_dom', 'wd_pos', 'ss_avg'],
+                    fmt: ['1', '1', '1', '1', '1', '0', 't', '1'],
+                    keterangan: '*Arah Angin pada baris Rata-rata adalah arah yang paling sering terjadi dalam setahun (dari seluruh data harian), bukan dari jumlah setiap bulan.'
+                },
+                suhu_kelembaban: {
+                    nama: 'Tabel Suhu Kelembaban',
+                    judul: t => `Suhu dan Kelembaban Udara - Tahun ${t}`,
+                    grup: [{ t: 'Suhu Udara (°C)', s: 3 }, { t: 'Kelembaban Udara (%)', s: 3 }],
+                    sub: ['Maks', 'Min', 'Rata-rata', 'Maks', 'Min', 'Rata-rata'],
+                    nomor: [{ t: '(1)', s: 1 }, { t: '(2)', s: 1 }, { t: '(3)', s: 1 }, { t: '(4)', s: 1 }, { t: '(5)', s: 1 }, { t: '(6)', s: 1 }, { t: '(7)', s: 1 }],
+                    kunci: ['t_max', 't_min', 't_avg', 'rh_max', 'rh_min', 'rh_avg'],
+                    fmt: ['1', '1', '1', '1', '1', '1']
+                }
+            };
+            const CATATAN = '*Data Iklim Samarinda';
+            const LABEL_SUMBER = {
+                p_max: 'Tekanan Maks', p_min: 'Tekanan Min', p_avg: 'Tekanan Rata-rata',
+                ws_max: 'Kecepatan Angin Maks', ws_avg: 'Kecepatan Angin Rata-rata', wd_dom: 'Arah Angin Dominan',
+                ss_avg: 'Penyinaran Matahari (8 Jam)',
+                t_max: 'Suhu Maks', t_min: 'Suhu Min', t_avg: 'Suhu Rata-rata',
+                rh_max: 'RH Maks', rh_min: 'RH Min', rh_avg: 'RH Rata-rata'
+            };
+            const htmlSumber = sm => {
+                const baris = Object.keys(LABEL_SUMBER).filter(k => sm && sm[k])
+                    .map(k => `<li><b>${LABEL_SUMBER[k]}</b>: ${esc(sm[k])}</li>`).join('');
+                return baris ? `<details class="info-strip sumber"><summary>Kolom sumber data</summary><ul>${baris}</ul></details>` : '';
+            };
+
+            let dataAktif = null;
+            let charts = {};
+
+            // ---------- utilitas ----------
+            const fv = (v, f) => {
+                if (v === null || v === undefined || v === '') return '-';
+                if (f === 't') return v;
+                return f === '0' ? String(Math.round(v)) : Number(v).toFixed(1);
+            };
+            const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+            function unduhUrl(url, nama) { const a = document.createElement('a'); a.href = url; a.download = nama; document.body.appendChild(a); a.click(); a.remove(); }
+            const namaFile = t => String(t).replace(/[\\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+            const labelTahun = () => dataAktif.tahun_awal === dataAktif.tahun_akhir ? dataAktif.tahun_awal : `${dataAktif.tahun_awal}-${dataAktif.tahun_akhir}`;
+
+            function muatScript(src, cek) {
+                return new Promise((ok, gagal) => {
+                    if (cek()) return ok();
+                    const s = document.createElement('script');
+                    s.src = src; s.onload = ok; s.onerror = () => gagal(new Error('Gagal memuat pustaka unduhan.'));
+                    document.head.appendChild(s);
+                });
+            }
+            const muatHtml2Canvas = () => muatScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', () => window.html2canvas);
+
+            // ---------- isi filter ----------
+            jenis.innerHTML = IKLIM_CFG.tabelTahunan.map(t => `<option value="${t.kode}">${t.nama}</option>`).join('');
+            IklimUI.isiTahun(awal, akhir);
+            IklimUI.ikatRentangTahun(awal, akhir, msg);
+
+            // ---------- tabel HTML ----------
+            function htmlTabel(def, t) {
+                const hdr1 = def.grup.map(g => `<th colspan="${g.s}">${g.t}</th>`).join('');
+                const hdr2 = def.sub.map(s => `<th>${s}</th>`).join('');
+                const hdr3 = def.nomor.map(n => `<td colspan="${n.s}" class="no">${n.t}</td>`).join('');
+                const baris = t.bulan.map((b, i) =>
+                    `<tr><td class="lbl">${NAMA_BULAN[i]}</td>${def.kunci.map((k, j) => `<td>${fv(b[k], def.fmt[j])}</td>`).join('')}</tr>`).join('');
+                const rata = `<tr class="rata"><td class="lbl">Rata-rata</td>${def.kunci.map((k, j) => `<td>${fv(t.rata[k], def.fmt[j])}</td>`).join('')}</tr>`;
+                return `
+                    <div class="tbl-judul">${def.judul(t.tahun)}</div>
+                    <table class="tb-iklim">
+                        <thead>
+                            <tr><th rowspan="2" class="bulan-h">Bulan</th>${hdr1}</tr>
+                            <tr>${hdr2}</tr>
+                            <tr><td class="no">${def.nomor[0].t}</td>${def.nomor.slice(1).map(n => `<td colspan="${n.s}" class="no">${n.t}</td>`).join('')}</tr>
+                        </thead>
+                        <tbody>${baris}${rata}</tbody>
+                    </table>
+                    <div class="tbl-catatan">${CATATAN}</div>
+                    ${def.keterangan ? `<div class="tbl-catatan">${def.keterangan}</div>` : ''}`;
+            }
+
+            function kartuTahun(def, t, kodeJenis) {
+                const grafik = kodeJenis === 'tekanan_angin_penyinaran'
+                    ? ['tekanan', 'angin', 'matahari', 'mawar'] : ['suhu', 'rh'];
+                const kartuGrafik = grafik.map(g => {
+                    const id = `ch-${t.tahun}-${g}`;
+                    if (g === 'mawar') return `
+                        <div class="chart-card">
+                            <div class="chart-head"><span>Arah Angin Dominan per Bulan — ${t.tahun}</span>
+                                <button class="btn-dl btn-dl-png btn-mini" data-jpg-mawar="${t.tahun}">⬇ JPG</button></div>
+                            <div class="mawar-wrap">
+                                <canvas id="${id}" class="mawar-canvas"></canvas>
+                                <div class="mawar-info" id="info-${t.tahun}"></div>
+                            </div>
+                        </div>`;
+                    return `
+                        <div class="chart-card">
+                            <div class="chart-head"><span id="jdl-${id}"></span>
+                                <button class="btn-dl btn-dl-png btn-mini" data-jpg-chart="${id}">⬇ JPG</button></div>
+                            <div class="chart-box"><canvas id="${id}"></canvas></div>
+                        </div>`;
+                }).join('');
+                return `
+                    <section class="tahun-blok" id="blok-${t.tahun}">
+                        <div class="tbl-card">
+                            <div class="tbl-bar"><span class="tbl-tahun">Tahun ${t.tahun}</span>
+                                <button class="btn-dl btn-dl-png btn-mini" data-jpg-tabel="${t.tahun}">⬇ Tabel JPG</button></div>
+                            <div class="tbl-scroll"><div class="tbl-capture" id="cap-${t.tahun}">${htmlTabel(def, t)}</div></div>
+                        </div>
+                        <div class="chart-grid">${kartuGrafik}</div>
+                    </section>`;
+            }
+
+            // ---------- grafik garis ----------
+            const bgPutih = {
+                id: 'bgPutih',
+                beforeDraw(c) { const x = c.ctx; x.save(); x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.restore(); }
+            };
+            function garis(id, judul, satuan, series) {
+                const cv = document.getElementById(id);
+                document.getElementById('jdl-' + id).textContent = judul;
+                charts[id] = new Chart(cv, {
+                    type: 'line',
+                    data: {
+                        labels: BLN,
+                        datasets: series.map(s => ({ label: s.label, data: s.data, borderColor: s.warna, backgroundColor: s.warna, tension: .25, pointRadius: 3, borderWidth: 2, spanGaps: false }))
+                    },
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        plugins: { title: { display: true, text: judul, font: { size: 13 } }, legend: { position: 'bottom', labels: { boxWidth: 14, font: { size: 11 } } } },
+                        scales: { x: { title: { display: true, text: 'Bulan', font: { size: 11 } } }, y: { title: { display: true, text: satuan, font: { size: 11 } }, ticks: { callback: v => String(v) } } }
+                    },
+                    plugins: [bgPutih]
+                });
+            }
+            function gambarGrafik(t, kodeJenis) {
+                const col = k => t.bulan.map(b => b[k]);
+                const th = t.tahun;
+                if (kodeJenis === 'tekanan_angin_penyinaran') {
+                    garis(`ch-${th}-tekanan`, `Tekanan Udara ${th}`, 'mb', [
+                        { label: 'Maks', data: col('p_max'), warna: '#e74c3c' }, { label: 'Min', data: col('p_min'), warna: '#3498db' }, { label: 'Rata-rata', data: col('p_avg'), warna: '#27ae60' }]);
+                    garis(`ch-${th}-angin`, `Kecepatan Angin ${th}`, 'knot', [
+                        { label: 'Maks', data: col('ws_max'), warna: '#e74c3c' }, { label: 'Rata-rata', data: col('ws_avg'), warna: '#27ae60' }]);
+                    garis(`ch-${th}-matahari`, `Penyinaran Matahari (8 Jam) ${th}`, '%', [
+                        { label: 'Rata-rata', data: col('ss_avg'), warna: '#f39c12' }]);
+                    const cv = document.getElementById(`ch-${th}-mawar`);
+                    const S = 520, r = 2;
+                    cv.width = S * r; cv.height = S * r;
+                    const ctx = cv.getContext('2d'); ctx.scale(r, r);
+                    gambarMawar(ctx, S, t.bulan);
+                    document.getElementById('info-' + th).innerHTML = htmlInfoMawar(t.bulan);
+                } else {
+                    garis(`ch-${th}-suhu`, `Suhu Udara ${th}`, '°C', [
+                        { label: 'Maks', data: col('t_max'), warna: '#e74c3c' }, { label: 'Min', data: col('t_min'), warna: '#3498db' }, { label: 'Rata-rata', data: col('t_avg'), warna: '#27ae60' }]);
+                    garis(`ch-${th}-rh`, `Kelembaban Udara ${th}`, '%', [
+                        { label: 'Maks', data: col('rh_max'), warna: '#e74c3c' }, { label: 'Min', data: col('rh_min'), warna: '#3498db' }, { label: 'Rata-rata', data: col('rh_avg'), warna: '#27ae60' }]);
+                }
+            }
+
+            // ---------- grafik bundar 360° (mawar arah dominan) ----------
+            function indeksArah(deg) { return Math.floor((((deg % 360) + 22.5) % 360) / 45); }
+
+            function gambarMawar(ctx, S, bulan) {
+                const cx = S / 2, cy = S / 2, R = S * 0.32;
+                const rad = d => (d - 90) * Math.PI / 180;               // 0° di atas, searah jarum jam
+                const pt = (d, r) => [cx + r * Math.cos(rad(d)), cy + r * Math.sin(rad(d))];
+                ctx.save();
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S);
+
+                // batas sektor 8 arah (garis putus-putus)
+                ctx.strokeStyle = '#cfd6dc'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+                for (let k = 0; k < 8; k++) { const [x, y] = pt(22.5 + 45 * k, R); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke(); }
+                ctx.setLineDash([]);
+
+                // lingkaran 360°
+                ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = '#2c3e50'; ctx.stroke();
+
+                // tanda derajat tiap 5°
+                for (let d = 0; d < 360; d += 5) {
+                    const len = d % 45 === 0 ? S * 0.028 : (d % 15 === 0 ? S * 0.016 : S * 0.008);
+                    const [x1, y1] = pt(d, R), [x2, y2] = pt(d, R - len);
+                    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineWidth = 1; ctx.strokeStyle = '#2c3e50'; ctx.stroke();
+                }
+
+                // label arah di luar lingkaran: nama (tebal) + derajat
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ARAH.forEach((a, k) => {
+                    const [nx, ny] = pt(k * 45, R + S * 0.1);
+                    ctx.font = `700 ${S * 0.036}px Segoe UI, Arial, sans-serif`; ctx.fillStyle = '#2c3e50';
+                    ctx.fillText(a.nama, nx, ny - S * 0.016);
+                    ctx.font = `${S * 0.029}px Segoe UI, Arial, sans-serif`; ctx.fillStyle = '#7f8c8d';
+                    ctx.fillText(a.deg + '°', nx, ny + S * 0.02);
+                });
+
+                // titik per bulan pada derajatnya (bulan dgn derajat sama ditumpuk ke dalam)
+                const tumpuk = {};
+                const rd = S * 0.024;
+                bulan.forEach((b, i) => {
+                    if (b.wd_dom === null || b.wd_dom === undefined) return;
+                    const d = b.wd_dom % 360;
+                    const n = tumpuk[d] = (tumpuk[d] || 0) + 1;
+                    const [x, y] = pt(d, R - (n - 1) * (rd * 2 + 2));
+                    ctx.beginPath(); ctx.arc(x, y, rd, 0, Math.PI * 2);
+                    ctx.fillStyle = WARNA_BLN[i]; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+                    ctx.fillStyle = '#fff'; ctx.font = `700 ${S * 0.025}px Segoe UI, Arial, sans-serif`;
+                    ctx.fillText(String(i + 1), x, y + 0.5);
+                });
+                ctx.restore();
+            }
+
+            function kelompokArah(bulan) {
+                const g = ARAH.map(() => []);
+                bulan.forEach((b, i) => { if (b.wd_dom !== null && b.wd_dom !== undefined) g[indeksArah(b.wd_dom)].push({ i, deg: b.wd_dom }); });
+                return g;
+            }
+            function htmlInfoMawar(bulan) {
+                const g = kelompokArah(bulan);
+                const chip = m => `<span class="bln-chip" style="background:${WARNA_BLN[m.i]}">${m.i + 1}</span>${BLN[m.i]}`;
+                const baris = ARAH.map((a, k) => `
+                    <tr><td class="lbl">${a.nama}</td><td>${a.deg}°</td><td class="rg">${a.rentang}</td>
+                    <td class="bl">${g[k].length ? g[k].map(chip).join(' &nbsp; ') : '-'}</td></tr>`).join('');
+                return `<div class="tbl-scroll"><table class="tb-mini">
+                    <thead><tr><th>Arah</th><th>Derajat</th><th>Rentang</th><th>Bulan dominan</th></tr></thead>
+                    <tbody>${baris}</tbody></table></div>
+                    <div class="mawar-cat">Angka pada titik = nomor bulan (1 = Januari … 12 = Desember).</div>`;
+            }
+            function eksporMawarJpg(t) {
+                const W = 1200, H = 640, S = 560;
+                const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+                const ctx = cv.getContext('2d');
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+                ctx.fillStyle = '#2c3e50'; ctx.font = '700 20px Segoe UI, Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+                ctx.fillText(`Arah Angin Dominan per Bulan - Tahun ${t.tahun} (Samarinda)`, 24, 34);
+                ctx.save(); ctx.translate(10, 50); gambarMawar(ctx, S, t.bulan); ctx.restore();
+                const g = kelompokArah(t.bulan);
+                let y = 90;
+                ARAH.forEach((a, k) => {
+                    ctx.textAlign = 'left'; ctx.fillStyle = '#2c3e50'; ctx.font = '700 16px Segoe UI, Arial, sans-serif';
+                    ctx.fillText(`${a.nama}  (${a.deg}°)  ${a.rentang}`, 610, y);
+                    ctx.font = '14px Segoe UI, Arial, sans-serif';
+                    let x = 610; y += 24;
+                    if (!g[k].length) { ctx.fillStyle = '#999'; ctx.fillText('-', x, y); }
+                    g[k].forEach(m => {
+                        if (x + 74 > W - 10) { x = 610; y += 24; }
+                        ctx.beginPath(); ctx.arc(x + 9, y - 5, 9, 0, Math.PI * 2); ctx.fillStyle = WARNA_BLN[m.i]; ctx.fill();
+                        ctx.fillStyle = '#fff'; ctx.font = '700 11px Segoe UI, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(m.i + 1, x + 9, y - 1);
+                        ctx.textAlign = 'left'; ctx.fillStyle = '#333'; ctx.font = '14px Segoe UI, Arial, sans-serif'; ctx.fillText(BLN[m.i], x + 22, y);
+                        x += 74;
+                    });
+                    y += 34;
+                });
+                ctx.fillStyle = '#7f8c8d'; ctx.font = '12px Segoe UI, Arial, sans-serif'; ctx.textAlign = 'left';
+                ctx.fillText('Angka pada titik = nomor bulan.  ' + CATATAN, 610, H - 16);
+                unduhUrl(cv.toDataURL('image/jpeg', 0.95), `Mawar Arah Angin Dominan ${t.tahun}.jpg`);
+            }
+
+            // ---------- unduh JPG tabel ----------
+            async function tangkapJpg(elemen, nama) {
+                await muatHtml2Canvas();
+                const id = elemen.id || (elemen.id = 'th-cap-' + Date.now());
+                // pada salinan yang dirender, geser elemen ke posisi terlihat (aslinya di luar layar)
+                const cv = await html2canvas(elemen, {
+                    scale: 2, backgroundColor: '#ffffff', useCORS: true,
+                    onclone: d => { const e = d.getElementById(id); if (e && e.dataset.luarLayar) { e.style.left = '0px'; e.style.top = '0px'; } }
+                });
+                unduhUrl(cv.toDataURL('image/jpeg', 0.95), nama + '.jpg');
+            }
+            async function jpgSemuaTabel() {
+                const w = document.createElement('div');
+                w.id = 'th-wrap-jpg'; w.dataset.luarLayar = '1';
+                w.style.cssText = 'position:fixed;left:-99999px;top:0;background:#fff;padding:16px;font-family:Segoe UI,sans-serif;width:fit-content;';
+                dataAktif.tahun.filter(t => t.ada_data).forEach(t => {
+                    const c = document.getElementById('cap-' + t.tahun).cloneNode(true);
+                    c.removeAttribute('id'); c.style.display = 'block'; c.style.marginBottom = '28px'; w.appendChild(c);
+                });
+                document.body.appendChild(w);
+                try { await tangkapJpg(w, namaFile(`Data Iklim Samarinda - ${DEF[dataAktif.jenis].nama} ${labelTahun()}`)); }
+                finally { w.remove(); }
+            }
+
+            // ---------- unduh XLSX ----------
+            const XG = { style: 'thin', color: { argb: 'FF9E9E9E' } };
+            const XK = { top: XG, left: XG, bottom: XG, right: XG };
+            const XHEAD = 'FFD9D9D9', XRATA = 'FFEDEDED';
+            function xs(c, o) {
+                o = o || {};
+                c.border = XK;
+                c.alignment = { horizontal: o.h || 'center', vertical: 'middle', wrapText: true };
+                c.font = { name: 'Calibri', size: 10, bold: !!o.b };
+                if (o.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } };
+                if (o.nf) c.numFmt = o.nf;
+            }
+            function xput(ws, r, c1, c2, v, o, r2) {
+                r2 = r2 || r;
+                for (let rr = r; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) xs(ws.getCell(rr, cc), o);
+                if (r2 > r || c2 > c1) ws.mergeCells(r, c1, r2, c2);
+                ws.getCell(r, c1).value = v;
+            }
+            function xlSheet(ws, def, t) {
+                const nCol = 1 + def.sub.length;
+                ws.columns = [{ width: 14 }].concat(def.sub.map(s => ({ width: s.length > 12 ? 16 : 11 })));
+                ws.mergeCells(1, 1, 1, nCol);
+                const jd = ws.getCell(1, 1); jd.value = def.judul(t.tahun); jd.font = { name: 'Calibri', size: 12, bold: true };
+                xput(ws, 2, 1, 1, 'Bulan', { b: 1, fill: XHEAD }, 3);
+                let c = 2; def.grup.forEach(g => { xput(ws, 2, c, c + g.s - 1, g.t, { b: 1, fill: XHEAD }); c += g.s; });
+                def.sub.forEach((s, i) => xput(ws, 3, 2 + i, 2 + i, s, { b: 1, fill: XHEAD }));
+                c = 1; def.nomor.forEach(n => { xput(ws, 4, c, c + n.s - 1, n.t, {}); c += n.s; });
+                const tulisBaris = (r, label, data, o) => {
+                    xput(ws, r, 1, 1, label, { h: 'left', b: o.b, fill: o.fill });
+                    def.kunci.forEach((k, j) => {
+                        const v = data[k], f = def.fmt[j];
+                        const kosong = v === null || v === undefined;
+                        xput(ws, r, 2 + j, 2 + j, kosong ? '-' : (f === 't' ? v : Number(f === '0' ? Math.round(v) : v.toFixed(1))),
+                            { b: o.b, fill: o.fill, nf: f === '1' ? '0.0' : (f === '0' ? '0' : undefined) });
+                    });
+                };
+                t.bulan.forEach((b, i) => tulisBaris(5 + i, NAMA_BULAN[i], b, {}));
+                tulisBaris(17, 'Rata-rata', t.rata, { b: 1, fill: XRATA });
+                ws.mergeCells(19, 1, 19, nCol);
+                const cat = ws.getCell(19, 1); cat.value = CATATAN; cat.font = { name: 'Calibri', size: 10, italic: true };
+                if (def.keterangan) {
+                    ws.mergeCells(20, 1, 20, nCol);
+                    const ket = ws.getCell(20, 1); ket.value = def.keterangan;
+                    ket.font = { name: 'Calibri', size: 10, italic: true }; ket.alignment = { wrapText: true, vertical: 'top' };
+                    ws.getRow(20).height = 28;
+                }
+            }
+            async function unduhXlsx() {
+                await muatScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', () => window.ExcelJS);
+                const def = DEF[dataAktif.jenis];
+                const wb = new ExcelJS.Workbook();
+                wb.creator = 'Stamet APT Pranoto - Samarinda'; wb.created = new Date();
+                dataAktif.tahun.filter(t => t.ada_data).forEach(t => xlSheet(wb.addWorksheet(String(t.tahun)), def, t));
+                const buf = await wb.xlsx.writeBuffer();
+                const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                unduhUrl(url, namaFile(`Data Iklim Samarinda - ${def.nama} ${labelTahun()}`) + '.xlsx');
+                setTimeout(() => URL.revokeObjectURL(url), 3000);
+            }
+
+            // ---------- render hasil ----------
+            function render(data) {
+                Object.values(charts).forEach(c => c.destroy()); charts = {};
+                dataAktif = data;
+                const def = DEF[data.jenis];
+                const ada = data.tahun.filter(t => t.ada_data);
+                const kosong = data.tahun.filter(t => !t.ada_data).map(t => t.tahun);
+                dl.style.display = 'none';
+                if (!ada.length) {
+                    hasil.innerHTML = '<div class="empty-state">⚠️ Tidak ada data pada periode yang dipilih.</div>';
+                    return;
+                }
+                hasil.innerHTML =
+                    (kosong.length ? `<div class="info-strip">Tahun tanpa data (tidak ditampilkan): ${kosong.join(', ')}</div>` : '') +
+                    htmlSumber(data.sumber) +
+                    ada.map(t => kartuTahun(def, t, data.jenis)).join('');
+                ada.forEach(t => gambarGrafik(t, data.jenis));
+                dl.innerHTML = '<button class="btn-dl btn-dl-xlsx" id="th-dl-xlsx">⬇ Unduh XLSX</button>' +
+                               '<button class="btn-dl btn-dl-png" id="th-dl-jpg">⬇ Unduh Tabel (JPG)</button>';
+                dl.style.display = 'flex';
+                if (data.peringatan && data.peringatan.length) {
+                    msg.className = 'filter-msg info'; msg.textContent = '⚠️ ' + data.peringatan.join('  •  ');
+                }
+            }
+
+            // satu penangan klik untuk semua tombol unduhan
+            document.getElementById('panel-tahunan').addEventListener('click', async e => {
+                const b = e.target.closest('button'); if (!b) return;
+                try {
+                    if (b.id === 'th-dl-xlsx') await unduhXlsx();
+                    else if (b.id === 'th-dl-jpg') await jpgSemuaTabel();
+                    else if (b.dataset.jpgTabel) await tangkapJpg(document.getElementById('cap-' + b.dataset.jpgTabel), namaFile(`Data Iklim Samarinda - ${DEF[dataAktif.jenis].nama} ${b.dataset.jpgTabel}`));
+                    else if (b.dataset.jpgChart) unduhUrl(charts[b.dataset.jpgChart].toBase64Image('image/jpeg', 0.95), namaFile(`Grafik ${document.getElementById('jdl-' + b.dataset.jpgChart).textContent}`) + '.jpg');
+                    else if (b.dataset.jpgMawar) eksporMawarJpg(dataAktif.tahun.find(t => t.tahun === +b.dataset.jpgMawar));
+                } catch (err) { IklimUI.pesan(msg, err.message || 'Unduhan gagal.'); }
+            });
+
+            document.getElementById('th-btn').addEventListener('click', async () => {
+                const a = +awal.value, b = +akhir.value;
+                if (b < a) return IklimUI.pesan(msg, 'Tahun Akhir tidak boleh lebih kecil dari Tahun Awal.');
+                if (b - a + 1 > IKLIM_CFG.maxRentangTahun) return IklimUI.pesan(msg, 'Rentang tahun maksimal 10 tahun.');
+                IklimUI.pesan(msg, '');
+                dl.style.display = 'none';
+                hasil.innerHTML = '<div class="empty-state">⏳ Memuat data…</div>';
+                try {
+                    const res = await fetch('/api/iklim/tahunan?' + new URLSearchParams({ jenis: jenis.value, tahun_awal: a, tahun_akhir: b }));
+                    if (res.redirected || res.status === 401) throw new Error('Sesi login berakhir. Silakan login ulang.');
+                    const data = await res.json();
+                    if (data.error) throw new Error(data.error);
+                    render(data);
+                } catch (e) {
+                    hasil.innerHTML = `<div class="empty-state">⚠️ ${esc(e.message || 'Data tidak dapat dimuat.')}</div>`;
+                }
+            });
+        })();
+
+        // ====================== PERIODE BULANAN ======================
+        (function () {
+            const param = document.getElementById('bl-param');
+            const nilai = document.getElementById('bl-nilai');
+            const thA = document.getElementById('bl-thawal');
+            const thB = document.getElementById('bl-thakhir');
+            const blA = document.getElementById('bl-blawal');
+            const blB = document.getElementById('bl-blakhir');
+            const msg = document.getElementById('bl-msg');
+            const hasil = document.getElementById('bl-hasil');
+            const dl = document.getElementById('bl-dl');
+            const BLN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+            const CATATAN = '*Data Iklim Samarinda';
+            let dataAktif = null;
+
+            // ---------- utilitas ----------
+            const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+            const namaFile = t => String(t).replace(/[\\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+            function unduhUrl(url, nama) { const a = document.createElement('a'); a.href = url; a.download = nama; document.body.appendChild(a); a.click(); a.remove(); }
+            function muatScript(src, cek) {
+                return new Promise((ok, gagal) => {
+                    if (cek()) return ok();
+                    const s = document.createElement('script');
+                    s.src = src; s.onload = ok; s.onerror = () => gagal(new Error('Gagal memuat pustaka unduhan.'));
+                    document.head.appendChild(s);
+                });
+            }
+            const fmt = (v, br) => {
+                if (v === null || v === undefined || v === '') return '-';
+                if (br.tipe === 'teks') return esc(v);
+                return Number(v).toFixed(br.desimal);
+            };
+            const labelTahun = () => dataAktif.tahun_awal === dataAktif.tahun_akhir ? dataAktif.tahun_awal : `${dataAktif.tahun_awal}-${dataAktif.tahun_akhir}`;
+            const labelBulan = () => (dataAktif.bulan_awal === 1 && dataAktif.bulan_akhir === 12) ? '' : ` (${BLN[dataAktif.bulan_awal - 1]}-${BLN[dataAktif.bulan_akhir - 1]})`;
+            const namaDasar = () => `Data Iklim Samarinda - ${dataAktif.nama} ${labelTahun()}${labelBulan()}`;
+
+            // ---------- isi filter ----------
+            param.innerHTML = '<option value="">-- Pilih Jenis Data --</option>' +
+                Object.entries(IKLIM_CFG.parameter).map(([k, p]) => `<option value="${k}">${p.nama}</option>`).join('');
+            nilai.innerHTML = '<option value="">-- Pilih Jenis Data Dulu --</option>';
+            IklimUI.isiTahun(thA, thB);
+            IklimUI.isiBulan(blA); IklimUI.isiBulan(blB);
+            IklimUI.ikatRentangTahun(thA, thB, msg);
+
+            param.addEventListener('change', () => {
+                const p = IKLIM_CFG.parameter[param.value];
+                if (!p) { nilai.disabled = true; nilai.innerHTML = '<option value="">-- Pilih Jenis Data Dulu --</option>'; return; }
+                nilai.disabled = false;
+                nilai.innerHTML = '<option value="all">-- SEMUA JENIS NILAI --</option>' +
+                    p.nilai.map(n => `<option value="${n.kolom}">${n.nama}</option>`).join('');
+            });
+
+            // ---------- tabel HTML (horizontal: baris = nilai, kolom = bulan) ----------
+            function htmlTabel(t) {
+                const d = dataAktif;
+                const kepala = t.bulan.map(m => `<th>${BLN[m.bulan - 1]}</th>`).join('');
+                const baris = d.baris.map(br =>
+                    `<tr><td class="lbl">${esc(br.label)}</td>${t.bulan.map(m => `<td class="${br.tipe === 'teks' ? 'tx' : ''}">${fmt(m[br.kode], br)}</td>`).join('')}</tr>`).join('');
+                return `
+                    <div class="tbl-judul">${esc(d.nama)} - Tahun ${t.tahun}</div>
+                    <table class="tb-iklim tb-horiz">
+                        <thead><tr><th class="judul-h">${esc(d.judul)}</th>${kepala}</tr></thead>
+                        <tbody>${baris}</tbody>
+                    </table>
+                    <div class="tbl-catatan">${CATATAN}</div>`;
+            }
+            function kartuTahun(t) {
+                return `
+                    <section class="tahun-blok" id="blk-${t.tahun}">
+                        <div class="tbl-card">
+                            <div class="tbl-bar"><span class="tbl-tahun">Tahun ${t.tahun}</span>
+                                <button class="btn-dl btn-dl-png btn-mini" data-jpg-tabel="${t.tahun}">⬇ Tabel JPG</button></div>
+                            <div class="tbl-scroll"><div class="tbl-capture" id="bcap-${t.tahun}">${htmlTabel(t)}</div></div>
+                        </div>
+                    </section>`;
+            }
+
+            // ---------- unduh JPG ----------
+            async function tangkapJpg(elemen, nama) {
+                await muatScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', () => window.html2canvas);
+                const id = elemen.id || (elemen.id = 'bl-cap-' + Date.now());
+                const cv = await html2canvas(elemen, {
+                    scale: 2, backgroundColor: '#ffffff', useCORS: true,
+                    onclone: dd => { const e = dd.getElementById(id); if (e && e.dataset.luarLayar) { e.style.left = '0px'; e.style.top = '0px'; } }
+                });
+                unduhUrl(cv.toDataURL('image/jpeg', 0.95), nama + '.jpg');
+            }
+            async function jpgSemua() {
+                const w = document.createElement('div');
+                w.id = 'bl-wrap-jpg'; w.dataset.luarLayar = '1';
+                w.style.cssText = 'position:fixed;left:-99999px;top:0;background:#fff;padding:16px;font-family:Segoe UI,sans-serif;width:fit-content;';
+                dataAktif.tahun.filter(t => t.ada_data).forEach(t => {
+                    const c = document.getElementById('bcap-' + t.tahun).cloneNode(true);
+                    c.removeAttribute('id'); c.style.display = 'block'; c.style.marginBottom = '28px'; w.appendChild(c);
+                });
+                document.body.appendChild(w);
+                try { await tangkapJpg(w, namaFile(namaDasar())); } finally { w.remove(); }
+            }
+
+            // ---------- unduh XLSX ----------
+            const XG = { style: 'thin', color: { argb: 'FF9E9E9E' } }, XK = { top: XG, left: XG, bottom: XG, right: XG };
+            function xs(c, o) {
+                o = o || {};
+                c.border = XK; c.alignment = { horizontal: o.h || 'center', vertical: 'middle', wrapText: true };
+                c.font = { name: 'Calibri', size: 10, bold: !!o.b };
+                if (o.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } };
+                if (o.nf) c.numFmt = o.nf;
+            }
+            function xlSheet(ws, t) {
+                const d = dataAktif, nCol = 1 + t.bulan.length;
+                ws.columns = [{ width: 36 }].concat(t.bulan.map(() => ({ width: 11 })));
+                ws.mergeCells(1, 1, 1, nCol);
+                const jd = ws.getCell(1, 1); jd.value = `${d.nama} - Tahun ${t.tahun}`; jd.font = { name: 'Calibri', size: 12, bold: true };
+                xs(ws.getCell(2, 1), { b: 1, fill: 'FFD9D9D9' }); ws.getCell(2, 1).value = d.judul;
+                t.bulan.forEach((m, j) => { const c = ws.getCell(2, 2 + j); xs(c, { b: 1, fill: 'FFD9D9D9' }); c.value = BLN[m.bulan - 1]; });
+                d.baris.forEach((br, i) => {
+                    const lb = ws.getCell(3 + i, 1); xs(lb, { h: 'left', b: 1 }); lb.value = br.label;
+                    t.bulan.forEach((m, j) => {
+                        const c = ws.getCell(3 + i, 2 + j), v = m[br.kode];
+                        xs(c, { nf: br.tipe === 'angka' ? (br.desimal ? '0.' + '0'.repeat(br.desimal) : '0') : undefined });
+                        c.value = (v === null || v === undefined) ? '-' : (br.tipe === 'teks' ? v : Number(Number(v).toFixed(br.desimal)));
+                    });
+                });
+                const r = 4 + d.baris.length;
+                ws.mergeCells(r, 1, r, nCol);
+                const cat = ws.getCell(r, 1); cat.value = CATATAN; cat.font = { name: 'Calibri', size: 10, italic: true };
+            }
+            async function unduhXlsx() {
+                await muatScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', () => window.ExcelJS);
+                const wb = new ExcelJS.Workbook(); wb.creator = 'Stamet APT Pranoto - Samarinda'; wb.created = new Date();
+                dataAktif.tahun.filter(t => t.ada_data).forEach(t => xlSheet(wb.addWorksheet(String(t.tahun)), t));
+                const buf = await wb.xlsx.writeBuffer();
+                const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                unduhUrl(url, namaFile(namaDasar()) + '.xlsx');
+                setTimeout(() => URL.revokeObjectURL(url), 3000);
+            }
+
+            // ---------- render ----------
+            function render(d) {
+                dataAktif = d; dl.style.display = 'none';
+                const ada = d.tahun.filter(t => t.ada_data), kosong = d.tahun.filter(t => !t.ada_data).map(t => t.tahun);
+                if (!ada.length) { hasil.innerHTML = '<div class="empty-state">⚠️ Tidak ada data pada periode yang dipilih.</div>'; return; }
+                const sumber = Object.keys(d.sumber || {}).length
+                    ? `<details class="info-strip sumber"><summary>Kolom sumber data</summary><ul>${Object.entries(d.sumber).map(([k, v]) => `<li>${esc(v)}</li>`).join('')}</ul></details>` : '';
+                hasil.innerHTML = (kosong.length ? `<div class="info-strip">Tahun tanpa data (tidak ditampilkan): ${kosong.join(', ')}</div>` : '') + sumber + ada.map(kartuTahun).join('');
+                dl.innerHTML = '<button class="btn-dl btn-dl-xlsx" id="bl-dl-xlsx">⬇ Unduh XLSX</button><button class="btn-dl btn-dl-png" id="bl-dl-jpg">⬇ Unduh Tabel (JPG)</button>';
+                dl.style.display = 'flex';
+                if (d.peringatan && d.peringatan.length) { msg.className = 'filter-msg info'; msg.textContent = '⚠️ ' + d.peringatan.join('  •  '); }
+            }
+
+            document.getElementById('panel-bulanan').addEventListener('click', async e => {
+                const b = e.target.closest('button'); if (!b) return;
+                try {
+                    if (b.id === 'bl-dl-xlsx') await unduhXlsx();
+                    else if (b.id === 'bl-dl-jpg') await jpgSemua();
+                    else if (b.dataset.jpgTabel) await tangkapJpg(document.getElementById('bcap-' + b.dataset.jpgTabel), namaFile(`${namaDasar().replace(/ \d{4}(-\d{4})?/, '')} ${b.dataset.jpgTabel}`));
+                } catch (err) { IklimUI.pesan(msg, err.message || 'Unduhan gagal.'); }
+            });
+
+            document.getElementById('bl-btn').addEventListener('click', async () => {
+                if (!param.value) return IklimUI.pesan(msg, 'Pilih Jenis Data terlebih dahulu.');
+                const a = +thA.value, b = +thB.value;
+                if (b < a) return IklimUI.pesan(msg, 'Tahun Akhir tidak boleh lebih kecil dari Tahun Awal.');
+                if (b - a + 1 > IKLIM_CFG.maxRentangTahun) return IklimUI.pesan(msg, 'Rentang tahun maksimal 10 tahun.');
+                const bln = IklimUI.normalBulan(blA.value, blB.value);
+                if (bln.error) return IklimUI.pesan(msg, bln.error);
+                IklimUI.pesan(msg, ''); dl.style.display = 'none';
+                hasil.innerHTML = '<div class="empty-state">⏳ Memuat data…</div>';
+                try {
+                    const res = await fetch('/api/iklim/bulanan?' + new URLSearchParams({
+                        parameter: param.value, nilai: nilai.value, tahun_awal: a, tahun_akhir: b, bulan_awal: bln.awal, bulan_akhir: bln.akhir }));
+                    if (res.redirected || res.status === 401) throw new Error('Sesi login berakhir. Silakan login ulang.');
+                    const j = await res.json();
+                    if (j.error) throw new Error(j.error);
+                    render(j);
+                } catch (e) {
+                    hasil.innerHTML = `<div class="empty-state">⚠️ ${esc(e.message || 'Data tidak dapat dimuat.')}</div>`;
+                }
+            });
+        })();
+
+    </script>
+{% include 'partials/chat_widget.html' %}
+</body>
+</html>

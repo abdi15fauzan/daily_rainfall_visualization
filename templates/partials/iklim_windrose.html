@@ -1,0 +1,376 @@
+<!-- =====================================================================
+     SUBMENU WINDROSE — file HTML tersendiri (dipanggil oleh data-iklim.html)
+     Berisi: filter, gaya (CSS), dan seluruh kode penggambaran windrose.
+     Memakai helper IklimUI / IKLIM_CFG / NAMA_BULAN dari halaman induk.
+     ===================================================================== -->
+<style>
+    .wr-card { background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); padding: 14px 20px 18px; margin-bottom: 20px; }
+    .wr-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .wr-head .wr-judul { font-size: 14px; font-weight: 700; color: #2c3e50; }
+    .wr-stage { position: relative; width: 100%; max-width: 820px; margin: 0 auto; }
+    .wr-stage canvas { width: 100%; height: auto; display: block; touch-action: pan-y; }
+    .wr-tip {
+        position: absolute; display: none; pointer-events: none; z-index: 5; min-width: 190px;
+        background: #fff; border: 1px solid #333; border-radius: 4px; padding: 7px 10px;
+        font: 12px/1.55 Arial, sans-serif; color: #222; box-shadow: 0 2px 8px rgba(0,0,0,.25);
+    }
+    .wr-tip .th { font-weight: 700; margin-bottom: 3px; }
+    .wr-tip .tr { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+    .wr-tip .tr span { display: inline-flex; align-items: center; gap: 6px; }
+    .wr-tip i { width: 10px; height: 10px; border: 1px solid #222; display: inline-block; }
+    .wr-tip .tt { border-top: 1px solid #ddd; margin-top: 3px; padding-top: 3px; font-weight: 700; }
+    .wr-ringkas { font-size: 12.5px; color: #444; line-height: 1.7; margin-top: 10px; }
+    .wr-cat { font-size: 11.5px; color: #7f8c8d; margin-top: 6px; }
+</style>
+
+<section class="tab-panel" id="panel-windrose">
+    <div class="filter-card">
+        <h2 class="filter-title">🧭 Filter Windrose</h2>
+        <div class="filter-row">
+            <div class="filter-field">
+                <label for="wr-bulan">Bulan</label>
+                <select id="wr-bulan"></select>
+            </div>
+            <div class="filter-field">
+                <label for="wr-thawal">Tahun Awal</label>
+                <select id="wr-thawal"></select>
+            </div>
+            <div class="filter-field">
+                <label for="wr-thakhir">Tahun Akhir</label>
+                <select id="wr-thakhir"></select>
+            </div>
+            <div class="filter-field">
+                <label for="wr-jenis">Jenis Windrose</label>
+                <select id="wr-jenis">
+                    <option value="kolom">Plot Kolom</option>
+                    <option value="area">Plot Area</option>
+                </select>
+            </div>
+            <button class="btn-tampil" id="wr-btn" type="button">Tampilkan</button>
+        </div>
+        <p class="filter-hint">Pilih satu bulan, lalu rentang tahun (maksimal 15 tahun). Data stasiun: Samarinda. Arahkan kursor ke diagram untuk melihat rincian tiap arah.</p>
+        <p class="filter-msg" id="wr-msg" role="status"></p>
+    </div>
+
+    <div class="result-area" id="wr-hasil">
+        <div class="empty-state">🧭 Pilih filter di atas lalu klik <b>Tampilkan</b>.</div>
+    </div>
+</section>
+
+<script>
+(function () {
+    const WR_MAKS_TAHUN = 15;
+    const elBulan = document.getElementById('wr-bulan');
+    const thA = document.getElementById('wr-thawal');
+    const thB = document.getElementById('wr-thakhir');
+    const elJenis = document.getElementById('wr-jenis');
+    const msg = document.getElementById('wr-msg');
+    const hasil = document.getElementById('wr-hasil');
+
+    // Kelas kecepatan & warna mengikuti contoh WRPLOT (knot)
+    const KLS = [
+        { l: '1 - 4',   c: '#c1d9c1' },
+        { l: '4 - 7',   c: '#ffff00' },
+        { l: '7 - 11',  c: '#ff0000' },
+        { l: '11 - 17', c: '#0000ff' },
+        { l: '17 - 21', c: '#008000' },
+        { l: '>= 22',   c: '#00ffff' }
+    ];
+    const HALF = 9;                      // setengah lebar kolom (derajat) pada Plot Kolom
+    const FONT = 'Arial, Helvetica, sans-serif';
+
+    let data = null, stage = null, cv = null, tip = null, layoutAktif = 'wide', hover = null, cvBar = null;
+
+    // ---------- isi filter ----------
+    elBulan.innerHTML = NAMA_BULAN.map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
+    elBulan.value = new Date().getMonth() + 1;
+    IklimUI.isiTahun(thA, thB);
+    IklimUI.ikatRentangTahun(thA, thB, msg, WR_MAKS_TAHUN);
+
+    // ---------- utilitas ----------
+    const rad = d => (d - 90) * Math.PI / 180;                      // 0° = Utara (atas), searah jarum jam
+    const f1 = v => Number(v).toFixed(1), f2 = v => Number(v).toFixed(2);
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const namaFile = t => String(t).replace(/[\\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+    function unduh(url, nama) { const a = document.createElement('a'); a.href = url; a.download = nama; document.body.appendChild(a); a.click(); a.remove(); }
+    const periode = d => `${NAMA_BULAN[d.bulan - 1]} ${d.tahun_awal} - ${NAMA_BULAN[d.bulan - 1]} ${d.tahun_akhir}`;
+    const periodeFile = d => `${NAMA_BULAN[d.bulan - 1]} ${d.tahun_awal}-${d.tahun_akhir}`;
+
+    function skala(maks) {
+        for (const s of [1, 2, 5, 10, 20, 25, 50]) {
+            const n = Math.ceil(maks / s - 1e-9);
+            if (n <= 6) return { step: s, n: Math.max(n, 2) };
+        }
+        return { step: 50, n: 2 };
+    }
+    const geo = layout => layout === 'tall'
+        ? { W: 560, H: 805, cx: 280, cy: 275, R: 225, lx: 40, ly: 560, tall: true, f: 1.6 }
+        : { W: 820, H: 600, cx: 300, cy: 300, R: 255, lx: 610, ly: 360, tall: false, f: 1 };
+
+    function siapkan(canvas, W, H) {
+        const S = 2;
+        canvas.width = W * S; canvas.height = H * S; canvas.style.aspectRatio = W + ' / ' + H;
+        const ctx = canvas.getContext('2d'); ctx.setTransform(S, 0, 0, S, 0, 0);
+        return ctx;
+    }
+    function kotakTeks(ctx, teks, x, y, o) {
+        o = o || {};
+        ctx.font = `${o.b ? 'bold ' : ''}${o.fs || 11}px ${FONT}`;
+        const w = ctx.measureText(teks).width + 6, h = (o.fs || 11) + 5;
+        ctx.fillStyle = '#fff'; ctx.fillRect(x - w / 2, y - h / 2, w, h);
+        if (o.border) { ctx.strokeStyle = '#999'; ctx.lineWidth = .8; ctx.strokeRect(x - w / 2, y - h / 2, w, h); }
+        ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(teks, x, y + .5);
+    }
+    const kumulatif = a => { let s = 0; return a.kelas.map(v => (s += v)); };
+
+    // ---------- WINDROSE ----------
+    function gambarRose(ctx, layout, jenis, hv) {
+        const g = geo(layout), d = data;
+        ctx.save();
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, g.W, g.H);
+
+        const maks = Math.max(0.0001, ...d.arah.map(a => a.total));
+        const sk = skala(maks), luar = sk.step * sk.n;
+        const rOf = p => g.R * p / luar;
+
+        // sumbu & lingkaran putus-putus (biru tua)
+        ctx.strokeStyle = '#00008b'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        for (let i = 1; i <= sk.n; i++) { ctx.beginPath(); ctx.arc(g.cx, g.cy, rOf(sk.step * i), 0, Math.PI * 2); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(g.cx - g.R, g.cy); ctx.lineTo(g.cx + g.R, g.cy); ctx.moveTo(g.cx, g.cy - g.R); ctx.lineTo(g.cx, g.cy + g.R); ctx.stroke();
+        ctx.setLineDash([]);
+
+        // data
+        ctx.lineJoin = 'round';
+        if (jenis === 'area') {
+            const cum = d.arah.map(kumulatif);
+            for (let k = KLS.length - 1; k >= 0; k--) {
+                ctx.beginPath();
+                d.arah.forEach((a, i) => {
+                    const r = rOf(cum[i][k]), t = rad(i * 22.5), x = g.cx + r * Math.cos(t), y = g.cy + r * Math.sin(t);
+                    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+                });
+                ctx.closePath();
+                ctx.globalAlpha = .92; ctx.fillStyle = KLS[k].c; ctx.fill(); ctx.globalAlpha = 1;
+                ctx.lineWidth = 1; ctx.strokeStyle = '#222'; ctx.stroke();
+            }
+        } else {
+            d.arah.forEach((a, i) => {
+                const cum = kumulatif(a), a0 = rad(i * 22.5 - HALF), a1 = rad(i * 22.5 + HALF);
+                for (let k = KLS.length - 1; k >= 0; k--) {
+                    if (a.kelas[k] <= 0) continue;
+                    ctx.beginPath(); ctx.moveTo(g.cx, g.cy); ctx.arc(g.cx, g.cy, rOf(cum[k]), a0, a1); ctx.closePath();
+                    ctx.fillStyle = KLS[k].c; ctx.fill(); ctx.lineWidth = .8; ctx.strokeStyle = '#222'; ctx.stroke();
+                }
+            });
+        }
+
+        // sorotan arah di bawah kursor
+        if (hv !== null && hv !== undefined) {
+            const t = rad(hv * 22.5), cum = kumulatif(d.arah[hv]);
+            ctx.strokeStyle = '#555'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(g.cx, g.cy); ctx.lineTo(g.cx + g.R * Math.cos(t), g.cy + g.R * Math.sin(t)); ctx.stroke();
+            cum.forEach((c, k) => {
+                if (d.arah[hv].kelas[k] <= 0) return;
+                const r = rOf(c);
+                ctx.beginPath(); ctx.arc(g.cx + r * Math.cos(t), g.cy + r * Math.sin(t), 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = KLS[k].c; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.stroke();
+            });
+        }
+
+        // label persen pada tiap lingkaran
+        const tl = 67.5 * Math.PI / 180;
+        for (let i = 1; i <= sk.n; i++) {
+            const r = rOf(sk.step * i);
+            kotakTeks(ctx, `${+(sk.step * i).toFixed(1)}%`, g.cx + r * Math.sin(tl), g.cy - r * Math.cos(tl), { fs: 11 * g.f, border: true });
+        }
+        // label mata angin utama
+        kotakTeks(ctx, 'NORTH', g.cx, g.cy - g.R, { fs: 11 * g.f });
+        kotakTeks(ctx, 'EAST', g.cx + g.R, g.cy, { fs: 11 * g.f });
+        kotakTeks(ctx, 'SOUTH', g.cx, g.cy + g.R, { fs: 11 * g.f });
+        kotakTeks(ctx, 'WEST', g.cx - g.R, g.cy, { fs: 11 * g.f });
+
+        // pusat
+        ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.028, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#000'; ctx.stroke();
+
+        // legenda
+        const f = g.f, st = 24 * f;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
+        ctx.font = `bold ${12 * f}px ${FONT}`; ctx.fillText('WIND SPEED', g.lx, g.ly); ctx.fillText('(Knots)', g.lx, g.ly + 15 * f);
+        ctx.font = `${12 * f}px ${FONT}`;
+        [5, 4, 3, 2, 1, 0].forEach((k, j) => {
+            const col = g.tall ? Math.floor(j / 3) : 0, baris = g.tall ? j % 3 : j;
+            const x = g.lx + col * 230, y = g.ly + 42 * f + baris * st;
+            ctx.fillStyle = KLS[k].c; ctx.fillRect(x, y - 7 * f, 24 * f, 14 * f); ctx.strokeStyle = '#000'; ctx.lineWidth = .8; ctx.strokeRect(x, y - 7 * f, 24 * f, 14 * f);
+            ctx.fillStyle = '#000'; ctx.fillText(KLS[k].l, x + 32 * f, y);
+        });
+        const yc = g.ly + 42 * f + ((g.tall ? 3 : 6) - 1) * st + 30 * f;
+        ctx.fillStyle = '#000'; ctx.fillText(`Calms: ${f2(d.calm_pct)}%`, g.lx, yc);
+        ctx.fillStyle = '#555'; ctx.fillText(`Jumlah data: ${d.jumlah_data.toLocaleString('id-ID')}`, g.lx, yc + 20 * f);
+        ctx.restore();
+    }
+
+    // ---------- DISTRIBUSI KELAS (batang) ----------
+    function gambarBar(ctx, W, H, fm) {
+        fm = fm || 1;
+        const d = data;
+        ctx.save();
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+        const L = 62 * fm, Rm = 18, T = 52 * fm, B = 62 * fm, pw = W - L - Rm, ph = H - T - B;
+        const nilai = [d.calm_pct].concat(d.kelas_pct);
+        const lab = ['Calms'].concat(KLS.map(k => k.l));
+        const maks = Math.max(...nilai);
+        const top = Math.ceil(maks / 5) * 5 + 5, stp = top > 60 ? 10 : 5;
+        const yOf = v => T + ph - ph * v / top;
+
+        ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.font = `${20 * fm}px ${FONT}`; ctx.fillText('Wind Class Frequency Distribution', W / 2, 30 * fm);
+
+        ctx.strokeStyle = '#000'; ctx.lineWidth = .8; ctx.font = `${12 * fm}px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        for (let v = 0; v <= top; v += stp) {
+            const y = yOf(v);
+            ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+            ctx.fillStyle = '#000'; ctx.fillText(String(v), L - 6, y);
+        }
+        ctx.strokeRect(L, T, pw, ph);
+        ctx.textAlign = 'center'; ctx.fillText('%', 22 * fm, T + ph / 2);
+
+        const sw = pw / nilai.length, bw = sw * 0.68;
+        nilai.forEach((v, i) => {
+            const x = L + i * sw + (sw - bw) / 2, y = yOf(v), h = T + ph - y;
+            const gr = ctx.createLinearGradient(x, 0, x + bw, 0);
+            gr.addColorStop(0, '#7a0000'); gr.addColorStop(.5, '#ead8d8'); gr.addColorStop(1, '#7a0000');
+            if (h > 0.5) { ctx.fillStyle = gr; ctx.fillRect(x, y, bw, h); ctx.strokeStyle = '#3a0000'; ctx.lineWidth = 1; ctx.strokeRect(x, y, bw, h); }
+            ctx.fillStyle = '#000'; ctx.font = `${13 * fm}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+            ctx.fillText(f1(v), x + bw / 2, y - 4);
+            ctx.font = `${12 * fm}px ${FONT}`; ctx.fillText(lab[i], L + i * sw + sw / 2, T + ph + 18 * fm);
+        });
+        ctx.font = `${12 * fm}px ${FONT}`; ctx.fillText('Wind Class (Knots)', L + pw / 2, T + ph + 42 * fm);
+        ctx.restore();
+    }
+
+    // ---------- render ----------
+    function tampil() {
+        if (!data || !stage || !stage.clientWidth) return;
+        layoutAktif = stage.clientWidth < 600 ? 'tall' : 'wide';
+        const g = geo(layoutAktif);
+        const ctx = siapkan(cv, g.W, g.H);
+        gambarRose(ctx, layoutAktif, elJenis.value, hover);
+        const kecil = stage.clientWidth < 600, bw = kecil ? 520 : 760, bh = kecil ? 500 : 420;
+        gambarBar(siapkan(cvBar, bw, bh), bw, bh, kecil ? 1.4 : 1);
+    }
+
+    function isiTip(i, px, py) {
+        const a = data.arah[i];
+        const baris = a.kelas.map((v, k) => `<div class="tr"><span><i style="background:${KLS[k].c}"></i>${KLS[k].l} knot</span><b>${f1(v)} %</b></div>`).join('');
+        tip.innerHTML = `<div class="th">${a.kode} — ${esc(a.nama)} (${a.derajat}°)</div>${baris}<div class="tr tt"><span>Total arah</span><b>${f1(a.total)} %</b></div>`;
+        tip.style.display = 'block';
+        const W = stage.clientWidth, tw = tip.offsetWidth, th = tip.offsetHeight;
+        let x = px + 16, y = py + 16;
+        if (x + tw > W) x = px - tw - 12;
+        if (x < 0) x = 4;
+        if (y + th > stage.clientHeight) y = Math.max(4, py - th - 12);
+        tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    }
+    function sorot(e) {
+        if (!data) return;
+        const r = cv.getBoundingClientRect(), g = geo(layoutAktif), k = g.W / r.width;
+        const px = e.clientX - r.left, py = e.clientY - r.top;
+        const dx = px * k - g.cx, dy = py * k - g.cy;
+        let idx = null;
+        if (Math.hypot(dx, dy) <= g.R + 6) {
+            const ang = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+            idx = Math.round(ang / 22.5) % 16;
+        }
+        if (idx === null) { if (hover !== null) { hover = null; tampil(); } tip.style.display = 'none'; return; }
+        if (idx !== hover) { hover = idx; tampil(); }
+        isiTip(idx, px, py);
+    }
+
+    function ringkas(d) {
+        if (!d.jumlah_data) return '';
+        const iMaks = d.kelas_pct.indexOf(Math.max(...d.kelas_pct));
+        return `Arah angin dominan pada ${periode(d)} bertiup dari arah <b>${esc(d.dominan || '-')}</b>. ` +
+               `Kelas kecepatan paling sering: <b>${KLS[iMaks].l} knot</b> (${f1(d.kelas_pct[iMaks])}%). ` +
+               `Calm (&lt; 1 knot): ${f1(d.calm_pct)}%.`;
+    }
+
+    function render(d) {
+        data = d; hover = null;
+        if (!d.jumlah_data) {
+            hasil.innerHTML = '<div class="empty-state">⚠️ Tidak ada data angin pada periode yang dipilih.</div>';
+            return;
+        }
+        hasil.innerHTML = `
+            <div class="wr-card">
+                <div class="wr-head"><span class="wr-judul">Windrose — ${periode(d)}</span>
+                    <button class="btn-dl btn-dl-png" id="wr-jpg-rose">⬇ Unduh Windrose (JPG)</button></div>
+                <div class="wr-stage" id="wr-stage"><canvas id="wr-cv"></canvas><div class="wr-tip" id="wr-tip"></div></div>
+                <div class="wr-ringkas">${ringkas(d)}</div>
+                <div class="wr-cat">Kelas kecepatan (knot) memakai kecepatan angin rata-rata harian; arah = arah angin terbanyak harian (arah asal angin).</div>
+            </div>
+            <div class="wr-card">
+                <div class="wr-head"><span class="wr-judul">Distribusi Frekuensi Kelas Kecepatan — ${periode(d)}</span>
+                    <button class="btn-dl btn-dl-png" id="wr-jpg-bar">⬇ Unduh Distribusi (JPG)</button></div>
+                <div class="wr-stage"><canvas id="wr-bar"></canvas></div>
+            </div>`;
+        stage = document.getElementById('wr-stage'); cv = document.getElementById('wr-cv'); tip = document.getElementById('wr-tip');
+        cvBar = document.getElementById('wr-bar');
+        cv.addEventListener('pointermove', sorot);
+        cv.addEventListener('pointerdown', sorot);
+        cv.addEventListener('pointerleave', () => { hover = null; tip.style.display = 'none'; tampil(); });
+        tampil();
+    }
+
+    // ---------- unduh JPG ----------
+    function judulEkspor(ctx, W, baris1, baris2) {
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, 60);
+        ctx.fillStyle = '#2c3e50'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        ctx.font = `bold 18px ${FONT}`; ctx.fillText(baris1, 20, 26);
+        ctx.fillStyle = '#666'; ctx.font = `12px ${FONT}`; ctx.fillText(baris2, 20, 46);
+    }
+    const SUB = 'Stasiun Meteorologi Aji Pangeran Tumenggung Pranoto - Samarinda';
+    function eksporRose() {
+        const g = geo('wide'), S = 2, c = document.createElement('canvas');
+        c.width = g.W * S; c.height = (g.H + 60) * S;
+        const ctx = c.getContext('2d'); ctx.setTransform(S, 0, 0, S, 0, 0);
+        judulEkspor(ctx, g.W, `Wind Rose (${elJenis.value === 'area' ? 'Plot Area' : 'Plot Kolom'}) - ${periode(data)}`, SUB);
+        ctx.save(); ctx.translate(0, 60); gambarRose(ctx, 'wide', elJenis.value, null); ctx.restore();
+        unduh(c.toDataURL('image/jpeg', .95), namaFile(`Windrose Samarinda - ${periodeFile(data)} (${elJenis.value === 'area' ? 'Plot Area' : 'Plot Kolom'})`) + '.jpg');
+    }
+    function eksporBar() {
+        const W = 760, H = 420, S = 2, c = document.createElement('canvas');
+        c.width = W * S; c.height = (H + 60) * S;
+        const ctx = c.getContext('2d'); ctx.setTransform(S, 0, 0, S, 0, 0);
+        judulEkspor(ctx, W, `Distribusi Frekuensi Kelas Kecepatan Angin - ${periode(data)}`, SUB);
+        ctx.save(); ctx.translate(0, 60); gambarBar(ctx, W, H); ctx.restore();
+        unduh(c.toDataURL('image/jpeg', .95), namaFile(`Distribusi Kelas Kecepatan Angin Samarinda - ${periodeFile(data)}`) + '.jpg');
+    }
+    hasil.addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.id === 'wr-jpg-rose') eksporRose();
+        else if (b.id === 'wr-jpg-bar') eksporBar();
+    });
+
+    // ---------- tombol & peristiwa ----------
+    elJenis.addEventListener('change', () => { if (data && cv) tampil(); });
+    let tmr = null;
+    window.addEventListener('resize', () => { clearTimeout(tmr); tmr = setTimeout(tampil, 120); });
+
+    document.getElementById('wr-btn').addEventListener('click', async () => {
+        const a = +thA.value, b = +thB.value;
+        if (b < a) return IklimUI.pesan(msg, 'Tahun Akhir tidak boleh lebih kecil dari Tahun Awal.');
+        if (b - a + 1 > WR_MAKS_TAHUN) return IklimUI.pesan(msg, `Rentang tahun maksimal ${WR_MAKS_TAHUN} tahun.`);
+        IklimUI.pesan(msg, '');
+        hasil.innerHTML = '<div class="empty-state">⏳ Memuat data…</div>';
+        try {
+            const res = await fetch('/api/iklim/windrose?' + new URLSearchParams({ bulan: elBulan.value, tahun_awal: a, tahun_akhir: b }));
+            if (res.redirected || res.status === 401) throw new Error('Sesi login berakhir. Silakan login ulang.');
+            const j = await res.json();
+            if (j.error) throw new Error(j.error);
+            render(j);
+        } catch (e) {
+            data = null;
+            hasil.innerHTML = `<div class="empty-state">⚠️ ${esc(e.message || 'Data tidak dapat dimuat.')}</div>`;
+        }
+    });
+})();
+</script>

@@ -1,0 +1,329 @@
+<!--
+  ═══════════════════════════════════════════════════════════════════════
+   SUBMENU "GABUNGAN KABUPATEN" — halaman Analisis
+   Letak file : templates/partials/gab_kab.html  (di-include dari analisis.html)
+   Isi        : filter (Kabupaten + Tahun Awal + Tahun Akhir, maks. 10 tahun),
+                kotak grafik 4 jenis (salinan "Konten A" dari Visualisasi · Per Dekade),
+                tombol unduh Excel (1 file = 1 kabupaten, pos hujan tersusun horizontal).
+   API        : /api/analisis/gab-kab        (ringkasan grafik)
+                /api/analisis/gab-kab/data   (data harian semua pos untuk Excel)
+   Catatan    : memakai variabel/fungsi milik analisis.html (kabList, thnList, RD, esc,
+                showError, setLoading). Semua nama baru berawalan gk / GK agar tidak bentrok.
+  ═══════════════════════════════════════════════════════════════════════
+-->
+<style>
+    /* Kotak grafik (disalin dari gaya .chart-card Visualisasi, diberi awalan gk-) */
+    .gk-card{background:#fff;border-radius:12px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.07);margin-bottom:24px;}
+    .gk-title{text-align:center;margin:0 0 4px;font-size:18px;font-weight:700;color:#2c3e50;}
+    .gk-sub{text-align:center;color:#7f8c8d;font-size:13px;margin-bottom:8px;}
+    .gk-warn{background:#fff8e1;border:1px solid #ffe082;color:#8a6d00;border-radius:8px;padding:8px 12px;font-size:12px;margin:8px 0 12px;text-align:center;}
+    .gk-info{font-size:11.5px;color:#95a5a6;margin-top:8px;}
+    .gk-toggle{display:flex;gap:8px;margin-bottom:16px;justify-content:center;flex-wrap:wrap;}
+    .gk-vt{padding:7px 18px;border:2px solid #ddd;border-radius:50px;background:#fff;color:#555;font-weight:600;font-size:13px;cursor:pointer;transition:all .2s;}
+    .gk-vt.active{border-color:#3498db;background:#3498db;color:#fff;}
+    .gk-vt:hover:not(.active){border-color:#3498db;color:#3498db;}
+    .gk-toolbar{display:flex;justify-content:flex-end;margin-bottom:8px;}
+    .gk-btn-img{background:none;border:1px solid #ddd;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:#555;transition:all .2s;}
+    .gk-btn-img:hover{background:#f0f8ff;border-color:#3498db;color:#3498db;}
+    .gk-legend{display:none;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:10px;}
+    .gk-leg-item{display:flex;align-items:center;gap:6px;font-size:12px;color:#555;}
+    .gk-leg-dot{width:14px;height:14px;border-radius:3px;}
+    /* Area unduh Excel di bawah grafik */
+    .gk-dl{margin-top:22px;padding-top:16px;border-top:1px solid #eee;display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;}
+    .gk-dl-info{font-size:12px;color:#7f8c8d;}
+    .gk-dl .btn-dl:disabled{opacity:.6;cursor:wait;}
+</style>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+//  GABUNGAN KABUPATEN
+// ══════════════════════════════════════════════════════════════════
+const GK_BULAN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const GK_MAKS_TAHUN = 10;            // batas jumlah tahun (samakan dengan MAKS_TAHUN_GAB_KAB di app.py)
+let gkData = null, gkMeta = null, gkMetric = 'rerata', gkChart = null;
+
+// ── FILTER ──
+function buildFilterGabKab(){
+    const fp = document.getElementById('filter-panel');
+    fp.innerHTML = `
+    <h3>🗂 Filter Data CH — Gabungan Kabupaten</h3>
+    <div class="filter-row">
+        <div class="filter-group">
+            <label>Kabupaten</label>
+            <select id="gk-kab"><option value="">-- Pilih Kabupaten --</option></select>
+        </div>
+        <div class="filter-group">
+            <label>Pilih Tahun Awal</label>
+            <select id="gk-tA"></select>
+        </div>
+        <div class="filter-group">
+            <label>Pilih Tahun Akhir</label>
+            <select id="gk-tB"></select>
+        </div>
+        <div class="filter-group">
+            <label>&nbsp;</label>
+            <button class="btn-tampilkan" onclick="gkTampilkan()">Tampilkan</button>
+        </div>
+    </div>
+    <div class="filter-error" id="filter-error"></div>
+    <div class="gk-info" id="gk-filter-info">Maksimal ${GK_MAKS_TAHUN} tahun dalam satu permintaan.</div>`;
+
+    const selKab = document.getElementById('gk-kab');
+    kabList.forEach(k => selKab.add(new Option(k.nama_wilayah, k.id_wilayah)));   // hanya kabupaten, tanpa "Semua"
+    selKab.addEventListener('change', gkSegarTahun);
+    document.getElementById('gk-tA').addEventListener('change', () => gkBatasi('A'));
+    document.getElementById('gk-tB').addEventListener('change', () => gkBatasi('B'));
+    gkSegarTahun();
+}
+
+function gkPilihTerdekat(sel, v){
+    let best = null, bd = Infinity;
+    [...sel.options].forEach(o => { const n = +o.value; if(!n) return; const d = Math.abs(n - v); if(d < bd){ bd = d; best = o; } });
+    if(best) sel.value = best.value;
+}
+
+// Daftar tahun mengikuti ketersediaan data kabupaten (sama seperti filter Periode Tahunan).
+function gkSegarTahun(){
+    const wid = document.getElementById('gk-kab').value;
+    const A = document.getElementById('gk-tA'), B = document.getElementById('gk-tB');
+    const cad = [...thnList];
+    if(typeof RD !== 'undefined' && RD.isi){
+        const L = RD.tahun(wid, '');
+        RD.isi(A, L, {cadangan: cad});
+        RD.isi(B, L, {cadangan: cad});
+    } else {
+        [A, B].forEach(s => { s.innerHTML = ''; cad.forEach(y => s.add(new Option(y, y))); });
+    }
+    const ys = [...A.options].map(o => +o.value).filter(v => v);
+    if(!ys.length) return;
+    const akhir = Math.max(...ys);
+    const awal  = Math.max(Math.min(...ys), akhir - GK_MAKS_TAHUN + 1);   // default: 10 tahun terakhir
+    gkPilihTerdekat(B, akhir);
+    gkPilihTerdekat(A, awal);
+}
+
+// Menjaga rentang tahun ≤ 10 dan awal ≤ akhir: pilihan yang BUKAN baru diubah akan disesuaikan.
+function gkBatasi(sumber){
+    const A = document.getElementById('gk-tA'), B = document.getElementById('gk-tB');
+    const a = +A.value, b = +B.value;
+    if(!a || !b) return;
+    let diubah = '';
+    if(sumber === 'A'){
+        if(b < a){ gkPilihTerdekat(B, a); diubah = 'Tahun akhir'; }
+        else if(b - a + 1 > GK_MAKS_TAHUN){ gkPilihTerdekat(B, a + GK_MAKS_TAHUN - 1); diubah = 'Tahun akhir'; }
+    } else {
+        if(a > b){ gkPilihTerdekat(A, b); diubah = 'Tahun awal'; }
+        else if(b - a + 1 > GK_MAKS_TAHUN){ gkPilihTerdekat(A, b - GK_MAKS_TAHUN + 1); diubah = 'Tahun awal'; }
+    }
+    const info = document.getElementById('gk-filter-info');
+    if(info) info.textContent = diubah
+        ? `${diubah} disesuaikan otomatis: maksimal ${GK_MAKS_TAHUN} tahun dalam satu permintaan.`
+        : `Maksimal ${GK_MAKS_TAHUN} tahun dalam satu permintaan.`;
+}
+
+// ── TAMPILKAN ──
+async function gkTampilkan(){
+    const sel = document.getElementById('gk-kab');
+    const wid = sel.value;
+    const tA = parseInt(document.getElementById('gk-tA').value);
+    const tB = parseInt(document.getElementById('gk-tB').value);
+    if(!wid) return showError('Silahkan pilih Kabupaten terlebih dahulu.');
+    if(!tA || !tB) return showError('Kabupaten ini belum memiliki data yang valid.');
+    if(tB < tA) return showError('Tahun akhir tidak boleh lebih kecil dari tahun awal.');
+    if((tB - tA + 1) > GK_MAKS_TAHUN) return showError(`Maksimal ${GK_MAKS_TAHUN} tahun dalam satu permintaan.`);
+
+    setLoading();
+    try{
+        const data = await fetch(`/api/analisis/gab-kab?wilayah_id=${wid}&tahun_awal=${tA}&tahun_akhir=${tB}`).then(r => r.json());
+        if(data.error) return showError(data.error);
+        gkData = data;
+        gkMeta = {wid, kabName: sel.options[sel.selectedIndex].text, tA, tB};
+        gkRenderKartu();
+    }catch(e){ showError('Gagal memuat: ' + e.message); }
+}
+
+// ── KOTAK GRAFIK (salinan Konten A "Per Dekade" di Visualisasi) + tombol Excel ──
+function gkRenderKartu(){
+    const {kabName, tA, tB} = gkMeta;
+    const n = tB - tA + 1;
+    const warn = (gkData.missing_years && gkData.missing_years.length)
+        ? `<div class="gk-warn">⚠ Tahun tanpa data pada kabupaten ini: ${gkData.missing_years.join(', ')}. Hasil perhitungan mungkin tidak lengkap.</div>` : '';
+    document.getElementById('main-output').innerHTML = `
+    <div class="gk-card">
+        <div class="gk-title">Analisis ${n} Tahun — ${esc(kabName)}</div>
+        <div class="gk-sub">${esc(kabName)} · ${tA}–${tB} · ${gkData.jumlah_pos} pos hujan</div>
+        ${warn}
+        <div class="gk-toggle">
+            <button class="gk-vt" data-m="rerata"   onclick="gkSetMetric('rerata')">📈 Rerata Bulanan</button>
+            <button class="gk-vt" data-m="maksb"    onclick="gkSetMetric('maksb')">🔺 CH Maks/Bulan</button>
+            <button class="gk-vt" data-m="makst"    onclick="gkSetMetric('makst')">📅 CH Maks/Tahun</button>
+            <button class="gk-vt" data-m="kejadian" onclick="gkSetMetric('kejadian')">⚡ Kejadian Ekstrem</button>
+        </div>
+        <div class="gk-toolbar"><button class="gk-btn-img" onclick="gkUnduhGambar()">⬇ Unduh Gambar</button></div>
+        <canvas id="gk-canvas" height="75"></canvas>
+        <div class="gk-legend" id="gk-kej-legend">
+            <div class="gk-leg-item"><div class="gk-leg-dot" style="background:#e67e22;"></div>Hujan Lebat (≥50 mm)</div>
+            <div class="gk-leg-item"><div class="gk-leg-dot" style="background:#e74c3c;"></div>Hujan Ekstrem (≥100 mm)</div>
+        </div>
+        <div class="gk-dl">
+            <button class="btn-dl btn-dl-xlsx" id="gk-btn-xlsx" onclick="gkUnduhExcel()">⬇ Unduh Excel — Data CH Harian per Pos</button>
+            <span class="gk-dl-info">1 file = ${esc(kabName)} · ${tA}–${tB} · pos hujan tersusun horizontal</span>
+        </div>
+    </div>`;
+    gkSetMetric(gkMetric);
+}
+
+function gkSetMetric(m){
+    gkMetric = m;
+    document.querySelectorAll('.gk-vt').forEach(b => b.classList.toggle('active', b.dataset.m === m));
+    const lg = document.getElementById('gk-kej-legend');
+    if(lg) lg.style.display = (m === 'kejadian') ? 'flex' : 'none';
+    gkRenderChart();
+}
+
+function gkRenderChart(){
+    if(!gkData) return;
+    if(gkChart){ gkChart.destroy(); gkChart = null; }
+    const ctx = document.getElementById('gk-canvas');
+    if(!ctx) return;
+    const monthly = gkData.monthly || [];
+    const yearly  = gkData.yearly  || [];
+
+    if(gkMetric === 'rerata'){
+        gkChart = new Chart(ctx, {
+            type:'line',
+            data:{ labels: GK_BULAN,
+                datasets:[{ label:'Rerata Akumulasi (mm)', data: monthly.map(d => +d.rerata_total),
+                    borderColor:'#3498db', backgroundColor:'rgba(52,152,219,.1)',
+                    fill:true, borderWidth:2, pointRadius:4, pointHoverRadius:7, tension:0.3 }] },
+            options:{ responsive:true,
+                plugins:{legend:{display:false}, tooltip:{callbacks:{label:c => ` ${c.parsed.y.toFixed(1)} mm`}}},
+                scales:{x:{title:{display:true,text:'Bulan'}}, y:{title:{display:true,text:'mm'}, min:0}} }
+        });
+    } else if(gkMetric === 'maksb'){
+        gkChart = new Chart(ctx, {
+            type:'line',
+            data:{ labels: GK_BULAN,
+                datasets:[{ label:'CH Maks (mm)', data: monthly.map(d => +d.maks),
+                    borderColor:'#e74c3c', backgroundColor:'rgba(231,76,60,.1)',
+                    fill:true, borderWidth:2, pointRadius:4, pointHoverRadius:7, tension:0.3 }] },
+            options:{ responsive:true,
+                plugins:{legend:{display:false}, tooltip:{callbacks:{label:c => ` ${c.parsed.y.toFixed(1)} mm`}}},
+                scales:{x:{title:{display:true,text:'Bulan'}}, y:{title:{display:true,text:'CH Maks (mm)'}, min:0}} }
+        });
+    } else if(gkMetric === 'makst'){
+        const labels = yearly.map(y => y.tahun), vals = yearly.map(y => +y.maks);
+        const maxV = Math.max(...vals), colors = vals.map(v => v === maxV ? '#c0392b' : '#e74c3c');
+        gkChart = new Chart(ctx, {
+            type:'line',
+            data:{ labels, datasets:[{ label:'CH Maks/Tahun (mm)', data: vals,
+                borderColor:'#e74c3c', pointBackgroundColor: colors, pointRadius:5, pointHoverRadius:8,
+                fill:false, borderWidth:2, tension:0.2 }] },
+            options:{ responsive:true,
+                plugins:{legend:{display:false}, tooltip:{callbacks:{label:c => ` ${c.parsed.y.toFixed(1)} mm`}}},
+                scales:{x:{title:{display:true,text:'Tahun'}}, y:{title:{display:true,text:'CH Maks (mm)'}, min:0}} }
+        });
+    } else if(gkMetric === 'kejadian'){
+        gkChart = new Chart(ctx, {
+            type:'bar',
+            data:{ labels: GK_BULAN, datasets:[
+                { label:'Hujan Lebat (≥50 mm)',    data: monthly.map(d => +d.cnt_lebat),   backgroundColor:'#e67e22', borderRadius:3 },
+                { label:'Hujan Ekstrem (≥100 mm)', data: monthly.map(d => +d.cnt_ekstrem), backgroundColor:'#e74c3c', borderRadius:3 }
+            ]},
+            options:{ responsive:true,
+                plugins:{legend:{display:false}, tooltip:{mode:'index', intersect:false, callbacks:{label:c => ` ${c.dataset.label}: ${c.parsed.y} kejadian`}}},
+                scales:{x:{title:{display:true,text:'Bulan'}}, y:{title:{display:true,text:'Jumlah Kejadian'}, min:0}} }
+        });
+    }
+}
+
+function gkUnduhGambar(){
+    const c = document.getElementById('gk-canvas'); if(!c) return;
+    const a = document.createElement('a');
+    a.download = 'gabungan-kabupaten-' + gkMetric + '.png';
+    a.href = c.toDataURL('image/png');
+    a.click();
+}
+
+// ── EXCEL: 1 file = 1 kabupaten, kolom = TANGGAL + pos hujan (horizontal), baris = tanggal ──
+//   8888 = tidak terukur (CH < 0,5) · 9999 = data tidak valid · sel kosong = tidak ada data
+async function gkUnduhExcel(){
+    if(!gkMeta) return;
+    const btn = document.getElementById('gk-btn-xlsx');
+    const teksAwal = btn.innerHTML;
+    btn.disabled = true; btn.innerHTML = '⏳ Menyiapkan file...';
+    try{
+        const {wid, kabName, tA, tB} = gkMeta;
+        const j = await fetch(`/api/analisis/gab-kab/data?wilayah_id=${wid}&tahun_awal=${tA}&tahun_akhir=${tB}`).then(r => r.json());
+        if(j.error){ alert('⚠ ' + j.error); return; }
+
+        const wb = new ExcelJS.Workbook();
+        wb.creator = 'Dashboard Curah Hujan Harian Kalimantan Timur';
+        const ws = wb.addWorksheet('Data CH Harian', {views:[{state:'frozen', xSplit:1, ySplit:1}]});
+
+        // Header
+        ws.addRow(['TANGGAL', ...j.pos.map(p => p.nama)]);
+        const head = ws.getRow(1);
+        head.height = 24;
+        head.eachCell(c => {
+            c.font = {name:'Calibri', size:10, bold:true, color:{argb:'FFFFFFFF'}};
+            c.fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FF1F4E79'}};
+            c.alignment = {horizontal:'center', vertical:'middle', wrapText:true};
+            c.border = {top:{style:'thin',color:{argb:'FF9E9E9E'}}, left:{style:'thin',color:{argb:'FF9E9E9E'}},
+                        bottom:{style:'thin',color:{argb:'FF9E9E9E'}}, right:{style:'thin',color:{argb:'FF9E9E9E'}}};
+        });
+        ws.getColumn(1).width = 12;
+        j.pos.forEach((p, i) => { ws.getColumn(i + 2).width = Math.max(11, Math.min(24, p.nama.length + 2)); });
+
+        // Baris data: satu baris per tanggal (1 Jan tahun awal s.d. 31 Des tahun akhir)
+        const fillX = {type:'pattern', pattern:'solid', fgColor:{argb:'FFF6CFCB'}};
+        for(let i = 0; i < j.jumlah_hari; i++){
+            const tgl = new Date(Date.UTC(tA, 0, 1 + i));            // UTC agar tanggal tidak bergeser zona waktu
+            const row = ws.addRow([tgl, ...j.pos.map(p => p.nilai[i])]);
+            row.getCell(1).numFmt = 'dd/mm/yyyy';
+            row.getCell(1).alignment = {horizontal:'center'};
+            for(let c = 0; c < j.pos.length; c++){
+                const v = j.pos[c].nilai[i];
+                const cell = row.getCell(c + 2);
+                cell.alignment = {horizontal:'center'};
+                if(v === 9999){ cell.fill = fillX; cell.font = {color:{argb:'FFC0392B'}, bold:true}; }
+            }
+        }
+
+        // Lembar keterangan
+        const ket = wb.addWorksheet('Keterangan');
+        ket.columns = [{width:26},{width:62}];
+        const baris = [
+            ['DATA CURAH HUJAN HARIAN', kabName.toUpperCase()],
+            ['Periode', tA === tB ? `Tahun ${tA}` : `Tahun ${tA}–${tB}`],
+            ['Jumlah pos hujan', j.pos.length],
+            ['Satuan', 'milimeter (mm)'],
+            ['8888', 'Tidak terukur (CH < 0,5 mm)'],
+            ['9999', 'Data tidak valid'],
+            ['(sel kosong)', 'Tidak ada data / belum terisi'],
+            ['Sumber', 'Stasiun Meteorologi Kelas II Aji Pangeran Tumenggung Pranoto — Samarinda'],
+        ];
+        baris.forEach(r => ket.addRow(r));
+        ket.getRow(1).font = {bold:true, size:12};
+        for(let r = 2; r <= baris.length; r++) ket.getCell(r, 1).font = {bold:true};
+
+        const buf = await wb.xlsx.writeBuffer();
+        const nama = `CH_Harian_${kabName.replace(/[^A-Za-z0-9]+/g, '_')}_${tA}-${tB}.xlsx`;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+        a.download = nama;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }catch(e){
+        alert('Gagal membuat file Excel: ' + e.message);
+    }finally{
+        btn.disabled = false; btn.innerHTML = teksAwal;
+    }
+}
+
+// Dipanggil resetOutput() saat berpindah submenu
+function gkBersihkan(){
+    if(gkChart){ gkChart.destroy(); gkChart = null; }
+    gkData = null; gkMeta = null;
+}
+</script>

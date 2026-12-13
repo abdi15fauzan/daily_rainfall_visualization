@@ -39,6 +39,11 @@
 
         /* INFO KANAN */
         .right-info { display: flex; align-items: center; gap: 15px; }
+        .btn-auth { font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 6px; text-decoration: none; white-space: nowrap; }
+        .btn-auth.btn-logout { color: #e74c3c; background: #fdecea; border: 1px solid #f5c6c0; }
+        .btn-auth.btn-login  { color: #2980b9; background: #eaf4fd; border: 1px solid #bcdcf5; }
+        .btn-auth:hover { filter: brightness(.96); }
+        .nav-item.nav-auth-mobile { display: none; } /* hanya tampil di menu HP */
         .clock-box {
             font-family: 'Courier New', monospace;
             background: #fff0f0; padding: 5px 12px;
@@ -337,6 +342,7 @@
                 display: block;
                 color: #27ae60;
             }
+            .nav-item.nav-auth-mobile { display: block; }
             body.menu-open .interactive-container {
                 pointer-events: none; /* Mencegah interaksi dengan elemen peta di bawah menu */
                 opacity: 0.5; /* Memberi efek visual bahwa area peta sedang tidak aktif */
@@ -410,6 +416,12 @@
             <a class="nav-item active" href="/peta-interaktif">Peta Interaktif</a>
             <a class="nav-item" href="/visualisasi">Visualisasi</a>
             <a class="nav-item" href="/analisis">Analisis</a>
+            <a class="nav-item" href="/data-iklim">Data Iklim</a>
+            {% if logged_in %}
+            <a class="nav-item nav-auth-mobile" href="/logout?next=/peta-interaktif">🔓 Logout</a>
+            {% else %}
+            <a class="nav-item nav-auth-mobile" href="/login?next=/peta-interaktif">🔐 Login</a>
+            {% endif %}
         </div>
         <div class="right-info">
             <div class="clock-box">
@@ -423,6 +435,11 @@
                 </div>
             </div>
             <div class="date-display" id="header-date">Memuat...</div>
+            {% if logged_in %}
+            <a href="/logout?next=/peta-interaktif" class="btn-auth btn-logout">🔓 Logout</a>
+            {% else %}
+            <a href="/login?next=/peta-interaktif" class="btn-auth btn-login">🔐 Login</a>
+            {% endif %}
         </div>
     </div>
 
@@ -476,6 +493,11 @@
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
+        // Batas akses publik dikirim dari server (app.py: BATAS_BULAN_TITIK_PUBLIK / BATAS_BULAN_REKAP_PUBLIK).
+        // null = sudah login = tanpa batas.
+        const IS_LOGGED_IN = {{ logged_in|tojson }};
+        const BATAS_TITIK  = {{ batas_titik|tojson }};
+        const BATAS_REKAP  = {{ batas_rekap|tojson }};
         // ====================== CLOCK (dipakai bersama Home) ======================
         function updateClocks() {
             const now = new Date();
@@ -640,7 +662,17 @@
         // ====================== MAP INTERACTIVE ======================
         var mapInteractive = L.map('map-interactive', {zoomControl: false}).setView([-0.5, 116.5], 7);
         L.control.zoom({ position: 'topleft' }).addTo(mapInteractive);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors', maxZoom: 19}).addTo(mapInteractive);
+        // ── PILIHAN LAYER PETA DASAR (Peta Biasa / Satelit) ──
+        // Untuk menambah jenis layer baru, cukup tambahkan satu baris di objek 'pilihanLayerDasar' di bawah,
+        // misalnya: 'Topografi': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {attribution: '© OpenTopoMap', maxZoom: 17})
+        var layerBiasa = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors', maxZoom: 19});
+        var layerSatelit = L.layerGroup([
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution: 'Tiles © Esri — Esri, Maxar, Earthstar Geographics', maxZoom: 19, maxNativeZoom: 17}),
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, maxNativeZoom: 17})
+        ]);
+        var pilihanLayerDasar = { 'Peta Biasa': layerBiasa, 'Satelit': layerSatelit };
+        layerBiasa.addTo(mapInteractive);
+        L.control.layers(pilihanLayerDasar, null, {collapsed: true, position: 'topright'}).addTo(mapInteractive);
 
         // Semua layer TIDAK ditambah ke peta dulu — radio-select kustom yang mengontrol
         var dailyLayer = L.layerGroup();
@@ -751,18 +783,21 @@
         let globalDailyData = [];
         let sortDirection = {};
 
-        // Rekapitulasi bulanan hanya boleh diakses untuk bulan berjalan & bulan sebelumnya
-        function isRekapMonthAllowed(selectedDate) {
+        // 0 = bulan ini, 1 = bulan lalu, dst.
+        function selisihBulan(selectedDate) {
             const now = new Date();
-            const nowYM = now.getFullYear() * 12 + now.getMonth();
-            const selYM = selectedDate.getFullYear() * 12 + selectedDate.getMonth();
-            const diff = nowYM - selYM; // 0 = bulan ini, 1 = bulan kemarin
-            return diff >= 0 && diff <= 1;
+            return (now.getFullYear() * 12 + now.getMonth()) - (selectedDate.getFullYear() * 12 + selectedDate.getMonth());
+        }
+        function isTitikMonthAllowed(selectedDate) {
+            return BATAS_TITIK === null || selisihBulan(selectedDate) < BATAS_TITIK;
+        }
+        function isRekapMonthAllowed(selectedDate) {
+            return BATAS_REKAP === null || selisihBulan(selectedDate) < BATAS_REKAP;
         }
 
         function renderTableRestricted() {
             const tbody = document.getElementById('table-body-interactive');
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:#ffffff; font-weight:bold;">Data tidak dapat diakses</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:#ffffff; font-weight:bold;">Rekapitulasi bulan sebelumnya hanya untuk pengguna yang login</td></tr>';
             document.getElementById('interactive-table-box').classList.remove('hidden');
         }
 
@@ -812,6 +847,12 @@
             var selected = new Date(dateVal); selected.setHours(0,0,0,0);
             var today = new Date(); today.setHours(0,0,0,0);
             if (selected.getTime() > today.getTime()) { alert("⚠️ Data belum tersedia untuk tanggal masa depan."); return; }
+            if (!isTitikMonthAllowed(selected)) {
+                if (confirm("🔒 Data bulan tersebut hanya untuk pengguna yang login.\n\nLogin sekarang?")) {
+                    window.location.href = '/login?next=/peta-interaktif';
+                }
+                return;
+            }
             if (selected.getTime() === today.getTime()) { alert("⚠️ Curah hujan hari ini akan terakumulasi besok pagi."); }
 
             document.getElementById('loading-text').style.display = 'inline';
@@ -835,6 +876,7 @@
             fetch(`/api/interactive-data?date=${dateVal}`).then(res => res.json()).then(data => {
                 document.getElementById('loading-text').style.display = 'none';
                 if(data.warning) alert(data.warning); else if(data.error) alert(data.error);
+                if (data.error) return;
 
                 // 1. RENDER MAP - DAILY (INTERACTIVE)
                 data.daily.forEach(pos => {
@@ -958,7 +1000,7 @@
                 }
 
                 // RENDER TABLE
-                if (!isRekapMonthAllowed(selected)) {
+                if (data.rekap_dibatasi || !isRekapMonthAllowed(selected)) {
                     globalTableData = [];
                     globalDailyData = data.daily || [];
                     renderTableRestricted();
@@ -981,6 +1023,13 @@
                 mapInteractive.invalidateSize();
                 if (!document.getElementById('date-picker').value) {
                     document.getElementById('date-picker').valueAsDate = new Date();
+                }
+                // Pengunjung publik: tanggal sebelum bulan yang diizinkan tidak bisa dipilih di kalender
+                if (BATAS_TITIK !== null) {
+                    const n = new Date();
+                    const awal = new Date(n.getFullYear(), n.getMonth() - (BATAS_TITIK - 1), 1);
+                    document.getElementById('date-picker').min =
+                        awal.getFullYear() + '-' + String(awal.getMonth() + 1).padStart(2, '0') + '-01';
                 }
             }, 200);
         });

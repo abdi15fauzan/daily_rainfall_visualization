@@ -39,6 +39,11 @@
 
         /* INFO KANAN */
         .right-info { display: flex; align-items: center; gap: 15px; }
+        .btn-auth { font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 6px; text-decoration: none; white-space: nowrap; }
+        .btn-auth.btn-logout { color: #e74c3c; background: #fdecea; border: 1px solid #f5c6c0; }
+        .btn-auth.btn-login  { color: #2980b9; background: #eaf4fd; border: 1px solid #bcdcf5; }
+        .btn-auth:hover { filter: brightness(.96); }
+        .nav-item.nav-auth-mobile { display: none; } /* hanya tampil di menu HP */
         .clock-box {
             font-family: 'Courier New', monospace;
             background: #fff0f0; padding: 5px 12px;
@@ -76,14 +81,13 @@
 
         /* ── PETA HARIAN: MAP STAGE / WINDOW VIEW / FULL VIEW ── */
         .map-stage {
+            position: relative;
             width: 100%; height: 100%; box-sizing: border-box;
-            display: flex; align-items: center; justify-content: center;
-            padding: 24px; background: #f4f7f6; overflow: auto;
+            display: flex; align-items: stretch; justify-content: flex-start; gap: 12px;
+            padding: 12px; background: #f4f7f6; overflow: hidden;
         }
         .map-box {
-            position: relative; width: 100%; height: 100%;
-            max-width: 1280px; max-height: 720px; /* 16:9 — 1280x720 */
-            aspect-ratio: 16 / 9;
+            position: relative; flex: 1 1 auto; min-width: 0; height: 100%;
             border-radius: 16px; overflow: hidden;
             border: 3px solid #aab4bd;
             box-shadow: 0 10px 34px rgba(0,0,0,.18);
@@ -105,9 +109,59 @@
         }
         .map-ctrl-btn:hover { background: #3498db; color: #fff; }
 
+        /* ── PANEL INFOGRAFIS KIRI (layout ala INARISK) ── */
+        .info-panel {
+            flex: 0 0 320px; width: 320px; height: 100%; box-sizing: border-box;
+            background: #fff; border-radius: 16px; border: 3px solid #aab4bd;
+            box-shadow: 0 10px 34px rgba(0,0,0,.18); overflow-y: auto; padding: 14px;
+        }
+        .info-panel::-webkit-scrollbar { width: 5px; }
+        .info-panel::-webkit-scrollbar-thumb { background: #b8c2cc; border-radius: 3px; }
+        .map-stage.panel-collapsed .info-panel { display: none; }
+        .ip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+        .ip-title { font-size: 14px; font-weight: 700; color: #2c3e50; letter-spacing: .2px; text-transform: uppercase; }
+        .ip-sub { font-size: 11.5px; color: #7f8c8d; margin-top: 2px; }
+        .ip-collapse {
+            width: 30px; height: 30px; flex: 0 0 auto; border-radius: 8px; border: 1px solid #cfd8e3;
+            background: #fff; color: #3498db; cursor: pointer; font-size: 15px; font-weight: 700;
+            display: flex; align-items: center; justify-content: center; transition: background .2s, color .2s;
+        }
+        .ip-collapse:hover { background: #3498db; color: #fff; }
+        .ip-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .ip-card {
+            border: 1px solid #e1e6ea; border-top: 3px solid var(--c, #3498db);
+            border-radius: 8px; padding: 10px 11px; background: #fff; min-width: 0;
+        }
+        .ip-card-label { font-size: 10px; color: #7f8c8d; text-transform: uppercase; letter-spacing: .3px; }
+        .ip-card-val { font-size: 22px; font-weight: 700; color: #2c3e50; line-height: 1.15; margin-top: 4px; }
+        .ip-card-unit { font-size: 11px; color: #95a5a6; margin-top: 1px; }
+        .ip-card-pos { font-size: 10.5px; color: #555; margin-top: 3px; line-height: 1.25; overflow-wrap: anywhere; }
+        .ip-section-title { font-size: 12px; font-weight: 700; color: #2c3e50; text-transform: uppercase; margin: 18px 0 10px; }
+        .ip-donut-wrap { display: flex; align-items: center; gap: 14px; }
+        .ip-donut { width: 96px; height: 96px; flex: 0 0 96px; }
+        .ip-legend { flex: 1; min-width: 0; font-size: 12px; color: #555; }
+        .ip-legend-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+        .ip-legend-row i { width: 10px; height: 10px; border-radius: 2px; flex: 0 0 10px; }
+        .ip-legend-row b { margin-left: auto; color: #2c3e50; font-weight: 600; white-space: nowrap; }
+        .ip-note { font-size: 10.5px; color: #95a5a6; margin: 2px 0 0; line-height: 1.35; }
+        /* Tabel 10 besar: desain tetap, hanya dipindah ke dalam panel */
+        .top10-container.top10-in-panel {
+            position: static; width: 100%; transform: none; --top10-scale: 1;
+            box-shadow: none; z-index: auto; max-height: none;
+        }
+        .top10-in-panel .top10-scroll { max-height: none; overflow: visible; }
+        /* Kontrol pilihan layer peta (kanan atas) diturunkan agar tidak menimpa tombol layar penuh & lokasi */
+        #map .leaflet-top.leaflet-right { margin-top: 94px; }
+        .panel-expand-btn { display: none; position: absolute; top: 84px; left: 10px; z-index: 1100; }
+        .map-stage.panel-collapsed .panel-expand-btn { display: flex; }
+        #mapBox:fullscreen .panel-expand-btn, #mapBox:-webkit-full-screen .panel-expand-btn { display: none; }
+
         @media screen and (max-width: 768px) {
             .map-stage { padding: 10px; }
-            .map-box { border-radius: 12px; max-height: none; }
+            .map-box { border-radius: 12px; }
+            .info-panel { border-radius: 12px; position: absolute; z-index: 1400; top: 10px; left: 10px; right: 10px; bottom: 10px; width: auto; height: auto; flex: none; }
+            .panel-expand-btn { top: 10px; }
+            #map .leaflet-top.leaflet-right { margin-top: 76px; }
             .map-box-controls { top: 8px; right: 8px; gap: 6px; }
             .map-ctrl-btn { width: 32px; height: 32px; font-size: 13px; border-radius: 7px; }
         }
@@ -212,7 +266,7 @@
         .top10-table th { background: #34495e; padding: 8px; text-align: left; border-bottom: 1px solid #465c71; }
         .top10-table td { padding: 6px 8px; border-bottom: 1px solid #3e5063; }
         .top10-val-col { color: white; font-weight: bold; text-align: center; width: 80px; text-shadow: 0 1px 2px rgba(0,0,0,0.3); }
-        .top10-scroll { max-height: 250px; overflow-y: auto; }
+        .top10-scroll { max-height: 350px; overflow-y: auto; }
         .top10-scroll::-webkit-scrollbar { width: 5px; }
         .top10-scroll::-webkit-scrollbar-thumb { background: #7f8c8d; border-radius: 3px; }
         /* TOMBOL PEMICU (MUNCUL SAAT TABEL DITUTUP) */
@@ -409,6 +463,8 @@
                 color: #27ae60;
             }
 
+            .nav-item.nav-auth-mobile { display: block; }
+
             /* KODE UNTUK MENGHILANGKAN LEGENDA DI MOBILE */
             .legend {
                 display: none !important;
@@ -451,6 +507,12 @@
             <a class="nav-item"        href="/peta-interaktif">Peta Interaktif</a>
             <a class="nav-item"        href="/visualisasi">Visualisasi</a>
             <a class="nav-item"        href="/analisis">Analisis</a>
+            <a class="nav-item"        href="/data-iklim">Data Iklim</a>
+            {% if logged_in %}
+            <a class="nav-item nav-auth-mobile" href="/logout?next=/">🔓 Logout</a>
+            {% else %}
+            <a class="nav-item nav-auth-mobile" href="/login?next=/">🔐 Login</a>
+            {% endif %}
         </div>
         <div class="right-info">
             <div class="clock-box">
@@ -464,6 +526,11 @@
                 </div>
             </div>
             <div class="date-display" id="header-date">Memuat...</div>
+            {% if logged_in %}
+            <a href="/logout?next=/" class="btn-auth btn-logout">🔓 Logout</a>
+            {% else %}
+            <a href="/login?next=/" class="btn-auth btn-login">🔐 Login</a>
+            {% endif %}
         </div>
     </div>
 
@@ -480,25 +547,20 @@
             <!-- ══════ TAB: PETA HARIAN ══════ -->
             <div id="peta-harian-view" class="home-tab-view">
                 <div class="map-stage" id="mapStage">
-                    <div class="map-box" id="mapBox">
-                        <div class="map-box-controls">
-                            <button class="map-ctrl-btn" id="btnFullscreen" onclick="toggleMapFullscreen()" title="Layar Penuh">⛶</button>
-                            <button class="map-ctrl-btn" id="btnLocate" onclick="resetMapView()" title="Kembali ke Tampilan Awal">🎯</button>
-                        </div>
-                        <div class="weather-widget" id="weather-widget-container">
-                            <div class="weather-header">
-                                <span>☁️ Prakiraan Cuaca Hari Ini (Sumber: BMKG)</span>
-                                <span style="font-size: 18px; cursor: pointer;" onclick="document.getElementById('weather-widget-container').style.display='none'">&times;</span>
+                    <!-- ══════ PANEL INFOGRAFIS KIRI ══════ -->
+                    <aside class="info-panel" id="infoPanel">
+                        <div class="ip-head">
+                            <div>
+                                <div class="ip-title">Curah Hujan Harian</div>
+                                <div class="ip-sub">Kalimantan Timur</div>
+                                <div class="ip-sub" id="ip-tgl-data" style="margin-top:3px;">Data Tanggal: —</div>
                             </div>
-                            <div class="weather-marquee"><div class="weather-track" id="bmkg-track"><div style="padding:0 20px;">Mengambil data...</div></div></div>
+                            <button class="ip-collapse" onclick="toggleInfoPanel()" title="Sembunyikan Panel">&#8249;</button>
                         </div>
-                        <button id="showTop10Btn" class="toggle-trigger-btn active" onclick="toggleTop10()">
-                            📊 10 Besar Hujan
-                        </button>
-                        <div id="top10Container" class="top10-container">
+
+                        <div id="top10Container" class="top10-container top10-in-panel">
                             <div class="top10-header">
                                 <span>10 Besar Curah Hujan Harian Maksimum</span>
-                                <button class="close-btn" onclick="toggleTop10()" title="Tutup Tabel">✖</button>
                             </div>
                             <div class="top10-scroll">
                                 <table class="top10-table">
@@ -514,6 +576,55 @@
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
+
+                        <div class="ip-section-title">Ringkasan Harian</div>
+                        <div class="ip-cards">
+                            <div class="ip-card" style="--c:#3498db;">
+                                <div class="ip-card-label">Akumulasi Harian</div>
+                                <div class="ip-card-val" id="rk-akum">—</div>
+                                <div class="ip-card-unit">mm</div>
+                            </div>
+                            <div class="ip-card" style="--c:#f39c12;">
+                                <div class="ip-card-label">Rata-rata CH Harian</div>
+                                <div class="ip-card-val" id="rk-rata">—</div>
+                                <div class="ip-card-unit" id="rk-rata-unit">mm</div>
+                            </div>
+                            <div class="ip-card" style="--c:#e74c3c;">
+                                <div class="ip-card-label">CH Terbesar</div>
+                                <div class="ip-card-val" id="rk-max">—</div>
+                                <div class="ip-card-unit">mm</div>
+                                <div class="ip-card-pos" id="rk-max-pos"></div>
+                            </div>
+                            <div class="ip-card" style="--c:#27ae60;">
+                                <div class="ip-card-label">CH Terkecil</div>
+                                <div class="ip-card-val" id="rk-min">—</div>
+                                <div class="ip-card-unit">mm</div>
+                                <div class="ip-card-pos" id="rk-min-pos"></div>
+                            </div>
+                        </div>
+
+                        <div class="ip-section-title">Jumlah Data Masuk</div>
+                        <div class="ip-donut-wrap">
+                            <svg class="ip-donut" id="rk-donut" viewBox="0 0 42 42"></svg>
+                            <div class="ip-legend" id="rk-legend"></div>
+                        </div>
+                        <div class="ip-note">Biru: masuk (termasuk 8888/trace) · Merah: tidak valid (9999) · Hitam: kosong / belum masuk.</div>
+
+                    </aside>
+
+                    <div class="map-box" id="mapBox">
+                        <button class="map-ctrl-btn panel-expand-btn" onclick="toggleInfoPanel()" title="Tampilkan Panel">&#8250;</button>
+                        <div class="map-box-controls">
+                            <button class="map-ctrl-btn" id="btnFullscreen" onclick="toggleMapFullscreen()" title="Layar Penuh">⛶</button>
+                            <button class="map-ctrl-btn" id="btnLocate" onclick="resetMapView()" title="Kembali ke Tampilan Awal">🎯</button>
+                        </div>
+                        <div class="weather-widget" id="weather-widget-container">
+                            <div class="weather-header">
+                                <span>☁️ Prakiraan Cuaca Hari Ini (Sumber: BMKG)</span>
+                                <span style="font-size: 18px; cursor: pointer;" onclick="document.getElementById('weather-widget-container').style.display='none'">&times;</span>
+                            </div>
+                            <div class="weather-marquee"><div class="weather-track" id="bmkg-track"><div style="padding:0 20px;">Mengambil data...</div></div></div>
                         </div>
                         <div id="map"></div>
                     </div>
@@ -899,10 +1010,85 @@
             marker.on('popupclose', function(e) { this.isLocked = false; });
         }
 
+        // ====================== PANEL INFOGRAFIS (RINGKASAN HARIAN) ======================
+        function toggleInfoPanel() {
+            document.getElementById('mapStage').classList.toggle('panel-collapsed');
+            setTimeout(() => { if (typeof mapHome !== 'undefined') mapHome.invalidateSize(); }, 250);
+        }
+        // Di layar kecil panel tampil sebagai lembar di atas peta -> awalnya disembunyikan
+        if (window.innerWidth <= 768) document.getElementById('mapStage').classList.add('panel-collapsed');
+
+        // Data yang diambil hari ini adalah data kemarin (akumulasi 07.00 kemarin s/d 07.00 hari ini)
+        function setTanggalDataPanel(tanggalStr) {
+            let d = tanggalStr ? new Date(tanggalStr) : new Date();
+            if (isNaN(d.getTime())) d = new Date();
+            d.setDate(d.getDate() - 1);
+            const txt = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+            const el = document.getElementById('ip-tgl-data');
+            if (el) el.textContent = 'Data Tanggal: ' + txt;
+        }
+        setTanggalDataPanel(null);
+
+        function renderRingkasanHarian(r) {
+            const DASH = '—';
+            const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+            const posTxt = (p) => p ? ((p.kecamatan || '-') + (p.kabupaten ? ', ' + p.kabupaten : '')) : '';
+
+            if (!r) {
+                ['rk-akum','rk-rata','rk-max','rk-min'].forEach(id => setTxt(id, DASH));
+                ['rk-max-pos','rk-min-pos'].forEach(id => setTxt(id, ''));
+                return;
+            }
+            const adaValid = r.jumlah_valid > 0;
+            setTxt('rk-akum', adaValid ? formatAngka(r.akumulasi) : DASH);
+            setTxt('rk-rata', adaValid ? formatAngka(r.rata_rata) : DASH);
+            setTxt('rk-rata-unit', adaValid ? 'mm · ' + r.jumlah_valid + ' pos valid' : 'mm');
+            setTxt('rk-max', r.terbesar ? formatAngka(r.terbesar.nilai) : DASH);
+            setTxt('rk-max-pos', posTxt(r.terbesar));
+            setTxt('rk-min', r.terkecil ? formatAngka(r.terkecil.nilai) : DASH);
+            setTxt('rk-min-pos', posTxt(r.terkecil));
+
+            // Donut jumlah data masuk
+            const d = r.data || {masuk: 0, invalid: 0, kosong: 0, total: 0};
+            const segs = [
+                {label: 'Masuk',       v: d.masuk,   c: '#3498db'},
+                {label: 'Tidak valid', v: d.invalid, c: '#e74c3c'},
+                {label: 'Belum masuk', v: d.kosong,  c: '#2b2b2b'}
+            ];
+            const pct = (v) => d.total > 0 ? (v / d.total * 100).toLocaleString('id-ID', {maximumFractionDigits: 1}) + '%' : '0%';
+            let svg = '<circle cx="21" cy="21" r="15.9155" fill="none" stroke="#e5e9ed" stroke-width="6"></circle>';
+            let acc = 0;
+            if (d.total > 0) {
+                segs.forEach(s => {
+                    const p = s.v / d.total * 100;
+                    if (p > 0) {
+                        svg += `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${s.c}" stroke-width="6" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${25 - acc}"></circle>`;
+                        acc += p;
+                    }
+                });
+            }
+            svg += `<text x="21" y="20" text-anchor="middle" dominant-baseline="central" font-size="8" font-weight="700" fill="#2c3e50">${d.total}</text>`;
+            svg += '<text x="21" y="27" text-anchor="middle" font-size="3.6" fill="#95a5a6">pos</text>';
+            document.getElementById('rk-donut').innerHTML = svg;
+            document.getElementById('rk-legend').innerHTML = segs.map(s =>
+                `<div class="ip-legend-row"><i style="background:${s.c};"></i>${s.label}<b>${s.v} (${pct(s.v)})</b></div>`
+            ).join('');
+        }
+
         // ====================== MAP HOME ======================
         var mapHome = L.map('map', {zoomControl: false}).setView([-0.5, 116.5], 7);
         L.control.zoom({ position: 'topleft' }).addTo(mapHome);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors', maxZoom: 19}).addTo(mapHome);
+        // ── PILIHAN LAYER PETA DASAR (Peta Biasa / Satelit) ──
+        // Untuk menambah jenis layer baru, cukup tambahkan satu baris di objek 'pilihanLayerDasar' di bawah,
+        // misalnya: 'Topografi': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {attribution: '© OpenTopoMap', maxZoom: 17})
+        var layerBiasa = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors', maxZoom: 19});
+        var layerSatelit = L.layerGroup([
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution: 'Tiles © Esri — Esri, Maxar, Earthstar Geographics', maxZoom: 19, maxNativeZoom: 17}),
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, maxNativeZoom: 17})
+        ]);
+        var pilihanLayerDasar = { 'Peta Biasa': layerBiasa, 'Satelit': layerSatelit };
+        layerBiasa.addTo(mapHome);
+        L.control.layers(pilihanLayerDasar, null, {collapsed: true, position: 'topright'}).addTo(mapHome);
 
         var legendHome = L.control({position: 'bottomright'});
         legendHome.onAdd = function (map) {
@@ -975,6 +1161,9 @@
                     tbodyTop.innerHTML += `<tr><td>${row.kabupaten||'-'}</td><td>${row.kecamatan||row.nama_pos}</td><td class="top10-val-col" style="${bgStyle}">${val}</td></tr>`;
                 });
             }
+
+            renderRingkasanHarian(data.ringkasan);
+            setTanggalDataPanel(data.daily && data.daily[0] ? data.daily[0].tanggal_str : null);
         });
 
         fetch('/api/bmkg-weather').then(res => res.json()).then(data => {

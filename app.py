@@ -2,7 +2,7 @@ from flask import Flask, render_template, jsonify, request, session, redirect, u
 from sqlalchemy import create_engine, text
 import pandas as pd
 import json
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, timezone
 import requests
 import concurrent.futures
 import urllib3
@@ -18,6 +18,7 @@ from services.curah_hujan import (
     get_curah_hujan_harian_wilayah, get_perbandingan_pos_wilayah, get_dasarian_wilayah,
     get_rentang_data,
 )
+from services.iklim import get_iklim_tahunan, get_iklim_bulanan, get_iklim_windrose, get_skema_iklim, IklimError
 from tools_schema import TOOLS
 from groq import Groq, RateLimitError, APIError
 import time
@@ -48,6 +49,20 @@ if not DB_URI or not DB_URI_2:
 engine = create_engine(DB_URI, client_encoding='utf8', pool_pre_ping=True, pool_recycle=280)
 engine2 = create_engine(DB_URI_2, client_encoding='utf8', pool_pre_ping=True, pool_recycle=280)
 
+# --- DATABASE IKLIM (NeonDB — menu Data Iklim, pos Samarinda) ---
+# CARA A (disarankan): isi di .env lokal & Environment Variables Vercel:
+#   DATABASE_URL_IKLIM=postgresql://USERNAME:PASSWORD@ep-xxxxxx.REGION.aws.neon.tech/neondb?sslmode=require
+# CARA B (hanya uji lokal, JANGAN di-commit ke GitHub): isi DB_IKLIM_FALLBACK di bawah.
+DB_IKLIM_FALLBACK = ''   # contoh: 'postgresql://USERNAME:PASSWORD@ep-xxxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'
+DB_URI_IKLIM = os.environ.get('DATABASE_URL_3') or DB_IKLIM_FALLBACK
+
+if DB_URI_IKLIM:
+    engine_iklim = create_engine(DB_URI_IKLIM, client_encoding='utf8', pool_pre_ping=True, pool_recycle=280)
+else:
+    # Tidak raise error supaya halaman lain tetap jalan walau DB iklim belum diisi.
+    engine_iklim = None
+    print("PERINGATAN: DATABASE_URL_IKLIM belum di-set — menu Data Iklim belum bisa mengambil data.")
+
 # ==============================================================================
 # KONFIGURASI LOGIN (untuk halaman Visualisasi & Analisis — khusus admin)
 # ==============================================================================
@@ -69,6 +84,22 @@ def _galat(e, kode=500):
     (tanpa nama tabel, query, atau stack trace)."""
     app.logger.exception("Kesalahan internal: %s", type(e).__name__)
     return jsonify({'error': 'Data tidak dapat dimuat saat ini. Silakan coba lagi.'}), kode
+
+
+# ==============================================================================
+# BATAS AKSES PETA INTERAKTIF UNTUK PUBLIK (pengunjung yang BELUM login)
+# Satuan = jumlah bulan yang boleh diakses, TERMASUK bulan berjalan:
+#   1 = bulan ini saja | 2 = bulan ini + 1 bulan sebelumnya | 3 = bulan ini + 2 bulan sebelumnya, dst.
+# Pengguna yang sudah login tidak dibatasi. Ubah angka di bawah sesuka hati.
+# ==============================================================================
+BATAS_BULAN_TITIK_PUBLIK = 2   # titik peta: harian, akumulasi, DAS, hari hujan, sebaran
+BATAS_BULAN_REKAP_PUBLIK = 1   # tabel rekapitulasi
+
+
+def _selisih_bulan_dari_sekarang(tanggal):
+    """0 = bulan berjalan, 1 = bulan lalu, dst. (patokan waktu WITA / UTC+8)."""
+    sekarang = datetime.now(timezone.utc) + timedelta(hours=8)
+    return (sekarang.year * 12 + sekarang.month) - (tanggal.year * 12 + tanggal.month)
 
 
 def login_required(f):
@@ -104,17 +135,27 @@ def login():
 @app.route('/logout')
 def logout():
     session.clear()
+    # Jika ada ?next=/halaman-lokal, kembali ke halaman itu (dipakai tombol Logout di Home & Peta Interaktif)
+    next_page = request.args.get('next', '')
+    if next_page.startswith('/') and not next_page.startswith('//'):
+        return redirect(next_page)
     return redirect(url_for('login'))
 
 # ==============================================================================
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', logged_in=bool(session.get('logged_in')))
 
 @app.route('/peta-interaktif')
 def peta_interaktif():
-    return render_template('peta-interaktif.html')
+    logged_in = bool(session.get('logged_in'))
+    return render_template(
+        'peta-interaktif.html',
+        logged_in=logged_in,
+        batas_titik=None if logged_in else BATAS_BULAN_TITIK_PUBLIK,
+        batas_rekap=None if logged_in else BATAS_BULAN_REKAP_PUBLIK,
+    )
 
 @app.route('/visualisasi')
 @login_required
@@ -125,6 +166,11 @@ def visualisasi():
 @login_required
 def analisis():
     return render_template('analisis.html')
+
+@app.route('/data-iklim')
+@login_required   # hapus decorator ini jika menu Data Iklim ingin dibuka untuk publik
+def data_iklim():
+    return render_template('data-iklim.html')
 
 # ==============================================================================
 # API VISUALISASI — Database Historis
@@ -727,6 +773,67 @@ def get_bmkg_weather():
 # ==============================================================================
 # API 2: DASHBOARD DATA (HOME)
 # ==============================================================================
+def _hitung_ringkasan_harian(df):
+    """Ringkasan infografis Home dari data hari ini.
+    Klasifikasi tiap pos:
+      valid   : nilai CH terbaca (bukan null / 8888 / 9999)
+      trace   : 8888 (tidak hujan / trace) -> dihitung 'masuk', tapi tidak dipakai di statistik
+      invalid : 9999 (alat rusak / tidak valid)
+      kosong  : null / belum masuk
+    """
+    def num(v):
+        try:
+            s = str(v).strip().replace(',', '.')
+            if s == '' or s.lower() in ('nan', 'none', 'null'):
+                return None
+            return float(s)
+        except Exception:
+            return None
+
+    valid = []
+    cnt = {'valid': 0, 'trace': 0, 'invalid': 0, 'kosong': 0}
+    for _, r in df.iterrows():
+        ch = num(r.get('curah_hujan'))
+        raw = num(r.get('raw_value'))
+        st = str(r.get('status_data') or '').lower()
+        if raw == 9999 or '9999' in st or (ch is not None and ch >= 9999):
+            k = 'invalid'
+        elif raw == 8888 or '8888' in st or ch == 8888:
+            k = 'trace'
+        elif ch is None:
+            k = 'kosong'
+        else:
+            k = 'valid'
+            valid.append({
+                'nilai': ch,
+                'kecamatan': r.get('kecamatan') or r.get('nama_pos'),
+                'kabupaten': r.get('kabupaten'),
+            })
+        cnt[k] += 1
+
+    def pos(p):
+        return None if p is None else {
+            'nilai': round(float(p['nilai']), 1),
+            'kecamatan': p['kecamatan'], 'kabupaten': p['kabupaten']
+        }
+
+    akumulasi = sum(p['nilai'] for p in valid)
+    hujan = [p for p in valid if p['nilai'] >= 1]
+    return {
+        'akumulasi': round(float(akumulasi), 1),
+        'rata_rata': round(float(akumulasi) / len(valid), 1) if valid else 0.0,
+        'jumlah_valid': len(valid),
+        'terbesar': pos(max(valid, key=lambda p: p['nilai'])) if valid else None,
+        'terkecil': pos(min(hujan, key=lambda p: p['nilai'])) if hujan else None,
+        'data': {
+            'masuk': cnt['valid'] + cnt['trace'],
+            'invalid': cnt['invalid'],
+            'kosong': cnt['kosong'],
+            'total': int(len(df)),
+        },
+    }
+
+
 @app.route('/api/dashboard-data')
 def get_dashboard_data():
     try:
@@ -756,11 +863,27 @@ def get_dashboard_data():
         df_monthly = pd.read_sql(query_monthly, conn)
         df_monthly = df_monthly.fillna(0)
 
+        # Ringkasan untuk infografis Home (tambahan; key lain tidak diubah).
+        # Diletakkan paling akhir & dibungkus try agar kegagalannya tidak merusak peta/tabel.
+        ringkasan = None
+        try:
+            df_raw = pd.read_sql(text("""
+                SELECT nama_pos, kecamatan, kabupaten, curah_hujan,
+                       CAST(status_data AS TEXT) AS status_data,
+                       CAST(raw_value AS TEXT) AS raw_value
+                FROM curah_hujan_harian
+                WHERE tanggal = CURRENT_DATE
+            """), conn)
+            ringkasan = _hitung_ringkasan_harian(df_raw)
+        except Exception as e_rk:
+            app.logger.exception("Gagal menghitung ringkasan harian: %s", type(e_rk).__name__)
+
         conn.close()
         return jsonify({
             "daily": df_daily.to_dict(orient='records'),
             "top10": df_top10.to_dict(orient='records'),
-            "monthly": df_monthly.to_dict(orient='records')
+            "monthly": df_monthly.to_dict(orient='records'),
+            "ringkasan": ringkasan
         })
     except Exception as e:
         return _galat(e)
@@ -776,6 +899,16 @@ def get_interactive_data():
     try:
         conn = engine.connect()
         selected_date = datetime.strptime(date_param, '%Y-%m-%d')
+
+        # Batas akses publik (belum login) — lihat BATAS_BULAN_* di bagian atas file
+        rekap_dibatasi = False
+        if not session.get('logged_in'):
+            selisih = _selisih_bulan_dari_sekarang(selected_date)
+            if selisih >= BATAS_BULAN_TITIK_PUBLIK:
+                conn.close()
+                return jsonify({'error': 'Data tanggal tersebut hanya dapat diakses setelah login.', 'dibatasi': True}), 403
+            rekap_dibatasi = selisih >= BATAS_BULAN_REKAP_PUBLIK
+
         year = selected_date.year
         month = selected_date.month
         day = selected_date.day
@@ -837,7 +970,8 @@ def get_interactive_data():
         return jsonify({
             "daily": df_daily.to_dict(orient='records'),
             "accumulation": df_accum.to_dict(orient='records'),
-            "table_data": df_table.to_dict(orient='records'), # Data Tabel sekarang per POS
+            "table_data": [] if rekap_dibatasi else df_table.to_dict(orient='records'), # Data Tabel sekarang per POS
+            "rekap_dibatasi": rekap_dibatasi,
             "das_map": df_das_map.to_dict(orient='records')   # Untuk Peta DAS
         })
     except Exception as e:
@@ -900,6 +1034,7 @@ def analisis_matriks():
         if n == 8888: return 8888        # frontend tangani sebagai trace
         if n == 9999: return 9999        # frontend tampilkan sebagai '-'
         if n > 887:   return 9999        # tidak valid → samakan ke 9999
+        if 0 < n < 0.5: return 8888      # nilai 0.1 - 0.4 dikonversi ke 8888
         return round(n, 1)
 
     try:
@@ -952,9 +1087,9 @@ def analisis_matriks():
                     try: n = float(v)
                     except: continue
                     if math.isnan(n): continue
-                    if n == 8888: total += 0.1
-                    elif 0 <= n <= 887: total += n
-                    # lainnya tidak dihitung
+                    # Hanya nilai >= 0.5 s.d 887 yang dijumlahkan (8888 dan < 0.5 diabaikan)
+                    if 0.5 <= n <= 887:
+                        total += n
                 return round(total, 1) if total > 0 else 0
 
             # Akhir bulan untuk das3
@@ -979,10 +1114,10 @@ def analisis_matriks():
                     try: n = float(v)
                     except: continue
                     if math.isnan(n): continue
-                    if n == 8888:
-                        total += 0.1
+                    if n == 8888 or (0 < n < 0.5):
+                        # Tetap dianggap data masuk (valid) untuk persentase,
+                        # tetapi TIDAK dilibatkan dalam jumlah, maks, dan hari hujan
                         valid_days += 1
-                        # 8888 bukan hujan (< 1mm)
                     elif 0 <= n <= 887:
                         total      += n
                         valid_days += 1
@@ -1130,6 +1265,170 @@ def analisis_bulanan():
     except Exception as e:
         return _galat(e)
 
+# ==============================================================================
+# GABUNGAN KABUPATEN (submenu Analisis) — ringkasan grafik + data untuk Excel
+# Sumber: database 2 (historis). Aturan nilai mengikuti /api/analisis/matriks:
+#   8888 atau 0 < CH < 0,5  -> 8888  (tidak terukur, CH < 0,5)
+#   9999 atau CH > 887      -> 9999  (data tidak valid)
+#   NULL                    -> kosong (tidak ada data)
+# ==============================================================================
+MAKS_TAHUN_GAB_KAB = 10   # batas jumlah tahun per permintaan
+
+
+def _param_gab_kab():
+    wid = request.args.get('wilayah_id', type=int)
+    ta = request.args.get('tahun_awal', type=int)
+    tb = request.args.get('tahun_akhir', type=int)
+    if not wid:
+        return None, 'Kabupaten diperlukan'
+    if not ta or not tb:
+        return None, 'Tahun awal dan tahun akhir diperlukan'
+    if tb < ta:
+        return None, 'Tahun akhir tidak boleh lebih kecil dari tahun awal'
+    if (tb - ta + 1) > MAKS_TAHUN_GAB_KAB:
+        return None, f'Maksimal {MAKS_TAHUN_GAB_KAB} tahun dalam satu permintaan'
+    return (wid, ta, tb), None
+
+
+@app.route('/api/analisis/gab-kab')
+@login_required
+def analisis_gab_kab():
+    """Ringkasan grafik 1 kabupaten untuk rentang tahun (rumus sama dengan mode 'kab' pada dekade-summary)."""
+    import math
+    prm, err = _param_gab_kab()
+    if err:
+        return jsonify({'error': err})
+    wid, tahun_awal, tahun_akhir = prm
+    tahun_range = list(range(tahun_awal, tahun_akhir + 1))
+
+    def safe(v):
+        try:
+            f = float(v)
+            return 0.0 if (math.isnan(f) or math.isinf(f)) else round(f, 2)
+        except Exception:
+            return 0.0
+
+    try:
+        with engine2.connect() as conn:
+            q = text("""
+                SELECT c.tahun, c.bulan, k.id_kecamatan,
+                    SUM(CASE WHEN curah_hujan < 8888 THEN curah_hujan ELSE 0 END)          AS total,
+                    MAX(CASE WHEN curah_hujan < 8888 THEN curah_hujan ELSE NULL END)        AS maks,
+                    COUNT(CASE WHEN curah_hujan >= 50  AND curah_hujan < 8888 THEN 1 END)   AS cnt_lebat,
+                    COUNT(CASE WHEN curah_hujan >= 100 AND curah_hujan < 8888 THEN 1 END)   AS cnt_ekstrem
+                FROM curah_hujan_harian c
+                JOIN kecamatan k ON c.id_kecamatan = k.id_kecamatan
+                WHERE k.id_wilayah = :wid AND c.tahun BETWEEN :ta AND :tb
+                GROUP BY c.tahun, c.bulan, k.id_kecamatan
+            """)
+            df = pd.read_sql(q, conn, params={'wid': wid, 'ta': tahun_awal, 'tb': tahun_akhir}).fillna(0)
+            wlbl = pd.read_sql(text("SELECT nama_wilayah FROM wilayah WHERE id_wilayah=:w"), conn, params={'w': wid})
+
+        if df.empty:
+            return jsonify({'error': 'Tidak ada data untuk kabupaten dan periode ini.'})
+
+        lbl = wlbl['nama_wilayah'].iloc[0] if len(wlbl) else 'Kabupaten'
+        tahun_ada = sorted(int(t) for t in df['tahun'].unique())
+        missing_years = [y for y in tahun_range if y not in tahun_ada]
+
+        monthly = []
+        for m in range(1, 13):
+            rows = df[df['bulan'] == m]
+            pos_yr = rows.groupby(['id_kecamatan', 'tahun'])['total'].sum().reset_index()
+            pos_means = pos_yr.groupby('id_kecamatan')['total'].mean()
+            rerata = pos_means.mean() if len(pos_means) else 0
+            monthly.append({
+                'bulan': m,
+                'rerata_total': safe(rerata),
+                'maks': safe(rows['maks'].max()) if len(rows) else 0.0,
+                'cnt_lebat': int(rows['cnt_lebat'].sum()),
+                'cnt_ekstrem': int(rows['cnt_ekstrem'].sum()),
+            })
+
+        yearly = []
+        for y in tahun_range:
+            rows = df[df['tahun'] == y]
+            pos_totals = rows.groupby('id_kecamatan')['total'].sum()
+            nonzero = pos_totals[pos_totals > 0]
+            total_kab = nonzero.sum() / max(len(nonzero), 1)
+            yearly.append({'tahun': y, 'maks': safe(rows['maks'].max()) if len(rows) else 0.0, 'total': safe(total_kab)})
+
+        return jsonify({
+            'label': lbl,
+            'tahun_awal': tahun_awal, 'tahun_akhir': tahun_akhir,
+            'jumlah_pos': int(df['id_kecamatan'].nunique()),
+            'missing_years': missing_years,
+            'monthly': monthly, 'yearly': yearly,
+        })
+    except Exception as e:
+        return _galat(e)
+
+
+@app.route('/api/analisis/gab-kab/data')
+@login_required
+def analisis_gab_kab_data():
+    """Data harian semua pos 1 kabupaten (pos tersusun horizontal) untuk diunduh sebagai Excel."""
+    import math
+    from datetime import date as _date
+    prm, err = _param_gab_kab()
+    if err:
+        return jsonify({'error': err})
+    wid, tahun_awal, tahun_akhir = prm
+
+    def kode(v):
+        if v is None:
+            return None
+        try:
+            n = float(v)
+        except Exception:
+            return None
+        if math.isnan(n):
+            return None
+        if n == 8888:
+            return 8888
+        if n == 9999 or n > 887:
+            return 9999
+        if 0 < n < 0.5:
+            return 8888
+        return round(n, 1)
+
+    try:
+        with engine2.connect() as conn:
+            q = text("""
+                SELECT c.tanggal, k.id_kecamatan, k.nama_kecamatan, c.curah_hujan
+                FROM curah_hujan_harian c
+                JOIN kecamatan k ON c.id_kecamatan = k.id_kecamatan
+                WHERE k.id_wilayah = :wid AND c.tahun BETWEEN :ta AND :tb
+                ORDER BY k.id_kecamatan, c.tanggal
+            """)
+            df = pd.read_sql(q, conn, params={'wid': wid, 'ta': tahun_awal, 'tb': tahun_akhir})
+            wlbl = pd.read_sql(text("SELECT nama_wilayah FROM wilayah WHERE id_wilayah=:w"), conn, params={'w': wid})
+
+        if df.empty:
+            return jsonify({'error': 'Tidak ada data untuk kabupaten dan periode ini.'})
+
+        df['tanggal'] = pd.to_datetime(df['tanggal']).dt.date
+        awal = _date(tahun_awal, 1, 1)
+        n_hari = (_date(tahun_akhir, 12, 31) - awal).days + 1
+
+        pos = []
+        for (kid, nama), grp in df.groupby(['id_kecamatan', 'nama_kecamatan'], sort=False):
+            arr = [None] * n_hari
+            for tgl, ch in zip(grp['tanggal'], grp['curah_hujan']):
+                idx = (tgl - awal).days
+                if 0 <= idx < n_hari:
+                    arr[idx] = kode(ch)
+            pos.append({'nama': str(nama).upper(), 'nilai': arr})
+
+        return jsonify({
+            'kabupaten': wlbl['nama_wilayah'].iloc[0] if len(wlbl) else 'Kabupaten',
+            'tahun_awal': tahun_awal, 'tahun_akhir': tahun_akhir,
+            'jumlah_hari': n_hari, 'pos': pos,
+        })
+    except Exception as e:
+        return _galat(e)
+
+
 @app.route('/api/analisis/pos-info')
 @login_required
 def analisis_pos_info():
@@ -1142,21 +1441,32 @@ def analisis_pos_info():
     if not kecamatan_id:
         return jsonify({'error': 'kecamatan_id diperlukan'})
     try:
-        with engine2.connect() as conn:
-            q = text("""
-                SELECT lintang, bujur
-                FROM kecamatan
-                WHERE id_kecamatan = :kid
-                LIMIT 1
-            """)
-            df = pd.read_sql(q, conn, params={'kid': int(kecamatan_id)})
-        if len(df) == 0:
+        # 1. Ambil nama pos dari engine2
+        with engine2.connect() as conn2:
+            df_pos = pd.read_sql(
+                text("SELECT nama_kecamatan FROM kecamatan WHERE id_kecamatan = :kid LIMIT 1"),
+                conn2, params={'kid': int(kecamatan_id)}
+            )
+        if len(df_pos) == 0:
             return jsonify({'error': 'Pos tidak ditemukan'})
-        row = df.iloc[0]
-        return jsonify({
-            'lintang': float(row['lintang']) if row['lintang'] is not None else None,
-            'bujur': float(row['bujur']) if row['bujur'] is not None else None
-        })
+
+        nama_pos = df_pos.iloc[0]['nama_kecamatan']
+
+        # 2. Cari lintang & bujur dari database pertama (engine) jika ada
+        with engine.connect() as conn1:
+            df_coord = pd.read_sql(
+                text("SELECT lintang, bujur FROM curah_hujan_harian WHERE nama_pos ILIKE :nama OR kecamatan ILIKE :nama LIMIT 1"),
+                conn1, params={'nama': nama_pos}
+            )
+
+        if len(df_coord) > 0:
+            row = df_coord.iloc[0]
+            return jsonify({
+                'lintang': float(row['lintang']) if row['lintang'] is not None else None,
+                'bujur': float(row['bujur']) if row['bujur'] is not None else None
+            })
+
+        return jsonify({'lintang': None, 'bujur': None})
     except Exception as e:
         return _galat(e)
 
@@ -1380,6 +1690,77 @@ def assistant_chat():
         app.logger.exception("Kesalahan asisten: %s", type(e).__name__)
         return jsonify({"error": "Asisten sedang bermasalah. Coba lagi sebentar."}), 500
 # ================== AKHIR AI ASSISTANT ==================
+
+# ==============================================================================
+# API DATA IKLIM (KERANGKA — isi query menyusul; gunakan engine_iklim)
+# Aktifkan di front-end dengan IKLIM_CFG.apiAktif = true (data-iklim.html)
+# ==============================================================================
+@app.route('/api/iklim/tahunan')
+@login_required
+def api_iklim_tahunan():
+    # params: jenis (suhu_kelembaban | tekanan_angin_penyinaran), tahun_awal, tahun_akhir
+    try:
+        ta = int(request.args.get('tahun_awal', ''))
+        tb = int(request.args.get('tahun_akhir', ''))
+        jenis = request.args.get('jenis', '')
+        return jsonify(get_iklim_tahunan(engine_iklim, jenis, ta, tb))
+    except ValueError:
+        return jsonify({'error': 'Parameter tahun tidak valid.'}), 400
+    except IklimError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        print('api_iklim_tahunan error:', e)
+        return jsonify({'error': 'Gagal mengambil data iklim dari database.'}), 500
+
+
+@app.route('/api/iklim/skema')
+@login_required
+def api_iklim_skema():
+    # Pemeriksaan nama kolom tabel iklim_* (untuk diagnosa)
+    try:
+        return jsonify(get_skema_iklim(engine_iklim))
+    except IklimError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        print('api_iklim_skema error:', e)
+        return jsonify({'error': 'Gagal membaca skema database iklim.'}), 500
+
+
+@app.route('/api/iklim/bulanan')
+@login_required
+def api_iklim_bulanan():
+    # params: parameter, nilai ('all' / kode nilai), tahun_awal, tahun_akhir (maks 10 tahun), bulan_awal, bulan_akhir
+    try:
+        return jsonify(get_iklim_bulanan(
+            engine_iklim, request.args.get('parameter', ''), request.args.get('nilai', 'all'),
+            int(request.args.get('tahun_awal', '')), int(request.args.get('tahun_akhir', '')),
+            int(request.args.get('bulan_awal', '1')), int(request.args.get('bulan_akhir', '12'))))
+    except ValueError:
+        return jsonify({'error': 'Parameter tidak valid.'}), 400
+    except IklimError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        print('api_iklim_bulanan error:', e)
+        return jsonify({'error': 'Gagal mengambil data bulanan dari database.'}), 500
+
+
+@app.route('/api/iklim/windrose')
+@login_required
+def api_iklim_windrose():
+    # params: bulan (1-12), tahun_awal, tahun_akhir (maks 15 tahun)
+    try:
+        bulan = int(request.args.get('bulan', ''))
+        ta = int(request.args.get('tahun_awal', ''))
+        tb = int(request.args.get('tahun_akhir', ''))
+        return jsonify(get_iklim_windrose(engine_iklim, bulan, ta, tb))
+    except ValueError:
+        return jsonify({'error': 'Parameter tidak valid.'}), 400
+    except IklimError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        print('api_iklim_windrose error:', e)
+        return jsonify({'error': 'Gagal mengambil data windrose dari database.'}), 500
+
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
